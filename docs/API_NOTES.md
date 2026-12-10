@@ -1,0 +1,45 @@
+# FLO v3.1 home-station API reference
+
+Unofficial notes on the cloud API this integration uses. FLO doesn't document this API, and it may change without notice.
+
+- **Base URL:** `https://emobility.flo.ca/`
+- **Auth:** `Authorization: Bearer <PingOne access token>`
+- `{uid}` is the station's **`chargingStationUid`** from `GET v3.1/homestation` → `ocpiHomeStations[]`.
+
+## Charging control
+| Action | Method | Path | Body | Response |
+|---|---|---|---|---|
+| Start session | POST | `v3.1/homestation/chargingstation/{uid}/session/start` | `{"evseId": "<evse.id>", "connectorId": null}` (evse.id is `"1"` on an X3) | empty |
+| Stop session | POST | `v3.1/homestation/chargingstation/{uid}/session/stop` | none | empty |
+| Opt out of a restriction ("charge now") | POST | `v3.1/homestation/chargingstation/{uid}/session/optoutrestrictions` | `{"restrictions": ["PowerRestrictionSchedule"]}` | empty |
+| Opt out of a demand-response event | POST | `v3.1/homestation/chargingstation/{uid}/demand-response-event/{eventID}/optout` | none | empty |
+
+Restriction values: `NoRestriction`, `PowerRestrictionSchedule`, `DemandResponse`, `PowerSharing`, `VoltageDropRecovery`.
+
+## Schedule (current limit per time period)
+| Action | Method | Path | Body |
+|---|---|---|---|
+| Read | GET | `v3.1/homestation/{uid}/schedule` | |
+| Write | PUT | `v3.1/homestation/{uid}/schedule` | Same shape as the `schedule` object in `GET v3.1/homestation`: `{"kind": "manual", "isEnabled": bool, "seasons": [{"startDate": {"month", "day"}, "endDate": {"month", "day"}, "chargingSchedules": [{"days": [0..6], "timePeriods": [{"startTime": min, "endTime": min, "powerOutput": amps}]}]}]}` |
+
+## Configuration (lock and more)
+| Action | Method | Path | Body |
+|---|---|---|---|
+| Write | PUT | `v3.1/homestation/{uid}/configuration` | `{"recurringChargingProfile": {"version": "1.0.0", "value": bool}, "restrictedAccess": {"version": "1.0.0", "value": bool}, "timezone": {"version": "1.0.0", "value": "America/Toronto"}}` |
+| Preferences | PUT | `v3.1/homestation/{uid}/preferences` | `StationPreferences` (nickname, configurations) |
+
+## Read-only extras
+- `GET v3.1/homestation/chargingstation/{uid}/session/summary`: one-month energy summary
+- `GET v3.1/homestation/chargingstation/{uid}/session/history`: session history
+- `GET v3.1/homestation/{uid}/energyRate`: electricity rate used for cost estimates
+- `GET v3.1/homestation/{uid}/warranty`
+- `POST v3.1/homestation/power-sharing`, `DELETE v3.1/homestation/{uid}/power-sharing`: power sharing between chargers
+
+## Verification status (FLO Home X3, firmware 3.2.4)
+| Command | Status |
+|---|---|
+| `PUT configuration` (restricted access) | ✅ Confirmed |
+| `PUT schedule` (enable/disable, powerOutput) | ✅ Confirmed |
+| Session start / stop / opt-out of restrictions | Not confirmed on a live session yet |
+
+`PUT configuration` is always sent with all three keys. Partial bodies haven't been tested.

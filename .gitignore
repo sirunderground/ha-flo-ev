@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+flo_test_output/
+*.json.local
+.env

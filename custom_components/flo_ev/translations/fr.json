@@ -1,0 +1,138 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Compte FLO",
+        "description": "Connectez-vous avec le courriel et le mot de passe de l'application mobile FLO.",
+        "data": {
+          "username": "Courriel",
+          "password": "Mot de passe"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Réauthentifier FLO",
+        "description": "Entrez le mot de passe FLO pour {username}.",
+        "data": {
+          "password": "Mot de passe"
+        }
+      },
+      "reconfigure": {
+        "title": "Mettre à jour le compte FLO",
+        "description": "Mettez à jour le courriel ou le mot de passe de l'application FLO.",
+        "data": {
+          "username": "Courriel",
+          "password": "Mot de passe"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Courriel ou mot de passe invalide.",
+      "cannot_connect": "Impossible de joindre le nuage FLO.",
+      "no_stations": "Aucune borne FLO résidentielle compatible trouvée sur ce compte.",
+      "unknown": "Erreur inattendue, voir les journaux."
+    },
+    "abort": {
+      "already_configured": "Ce compte FLO est déjà configuré.",
+      "reauth_successful": "Réauthentification réussie.",
+      "reconfigure_successful": "Reconfiguration réussie.",
+      "wrong_account": "Il s'agit d'un autre compte FLO. Ajoutez-le plutôt comme nouvelle intégration."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "En ligne"
+      },
+      "vehicle_connected": {
+        "name": "Véhicule branché"
+      },
+      "charging": {
+        "name": "En recharge"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "État"
+      },
+      "session_state": {
+        "name": "État de la session"
+      },
+      "power": {
+        "name": "Puissance"
+      },
+      "current": {
+        "name": "Courant"
+      },
+      "current_offered": {
+        "name": "Courant offert"
+      },
+      "voltage": {
+        "name": "Tension"
+      },
+      "session_energy": {
+        "name": "Énergie de la session"
+      },
+      "max_current": {
+        "name": "Courant maximal"
+      },
+      "last_update": {
+        "name": "Dernière mise à jour"
+      },
+      "energy_31_days": {
+        "name": "Énergie 31 derniers jours"
+      },
+      "energy_12_months": {
+        "name": "Énergie 12 derniers mois"
+      },
+      "cost_31_days": {
+        "name": "Coût 31 derniers jours"
+      },
+      "cost_12_months": {
+        "name": "Coût 12 derniers mois"
+      }
+    },
+    "switch": {
+      "charging_control": {
+        "name": "Session de recharge"
+      },
+      "schedule": {
+        "name": "Horaire de recharge"
+      }
+    },
+    "number": {
+      "current_limit": {
+        "name": "Limite de courant"
+      }
+    },
+    "button": {
+      "charge_now": {
+        "name": "Recharger maintenant"
+      }
+    },
+    "lock": {
+      "access": {
+        "name": "Accès"
+      }
+    }
+  },
+  "services": {
+    "import_history": {
+      "name": "Importer l'historique de recharge",
+      "description": "Récupère toutes les sessions de recharge passées dans le nuage FLO et importe leur énergie et leur coût dans les statistiques à long terme (peut être relancé sans risque)."
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "FLO a refusé la commande : {error}"
+    },
+    "no_schedule": {
+      "message": "Cette borne ne rapporte pas d'horaire de recharge."
+    },
+    "no_configuration": {
+      "message": "Cette borne ne rapporte pas sa configuration."
+    },
+    "no_charging_period": {
+      "message": "L'horaire FLO n'a aucune période de recharge où appliquer une limite. Créez d'abord un horaire dans l'application FLO."
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FLO account",
+        "description": "Sign in with the email and password you use in the FLO mobile app.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate FLO",
+        "description": "Enter the FLO password for {username}.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Update FLO account",
+        "description": "Update the email or password used for the FLO app.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email or password.",
+      "cannot_connect": "Could not reach the FLO cloud.",
+      "no_stations": "No supported FLO home charger was found on this account.",
+      "unknown": "Unexpected error, see the logs."
+    },
+    "abort": {
+      "already_configured": "This FLO account is already configured.",
+      "reauth_successful": "Re-authentication successful.",
+      "reconfigure_successful": "Reconfiguration successful.",
+      "wrong_account": "This is a different FLO account. Add it as a new integration instead."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Online"
+      },
+      "vehicle_connected": {
+        "name": "Vehicle connected"
+      },
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      },
+      "session_state": {
+        "name": "Session state"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "current": {
+        "name": "Current"
+      },
+      "current_offered": {
+        "name": "Current offered"
+      },
+      "voltage": {
+        "name": "Voltage"
+      },
+      "session_energy": {
+        "name": "Session energy"
+      },
+      "max_current": {
+        "name": "Maximum current"
+      },
+      "last_update": {
+        "name": "Last update"
+      },
+      "energy_31_days": {
+        "name": "Energy last 31 days"
+      },
+      "energy_12_months": {
+        "name": "Energy last 12 months"
+      },
+      "cost_31_days": {
+        "name": "Cost last 31 days"
+      },
+      "cost_12_months": {
+        "name": "Cost last 12 months"
+      }
+    },
+    "switch": {
+      "charging_control": {
+        "name": "Charging session"
+      },
+      "schedule": {
+        "name": "Charging schedule"
+      }
+    },
+    "number": {
+      "current_limit": {
+        "name": "Current limit"
+      }
+    },
+    "button": {
+      "charge_now": {
+        "name": "Charge now"
+      }
+    },
+    "lock": {
+      "access": {
+        "name": "Access"
+      }
+    }
+  },
+  "services": {
+    "import_history": {
+      "name": "Import charging history",
+      "description": "Fetch every past charging session from the FLO cloud and import its energy and cost into long-term statistics (safe to run again)."
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "FLO refused the command: {error}"
+    },
+    "no_schedule": {
+      "message": "This charger doesn't report a charging schedule."
+    },
+    "no_configuration": {
+      "message": "This charger doesn't report its configuration."
+    },
+    "no_charging_period": {
+      "message": "The FLO schedule has no charging period to apply a limit to. Create a schedule in the FLO app first."
+    }
+  }
+}

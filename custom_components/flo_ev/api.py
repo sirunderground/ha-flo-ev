@@ -1,0 +1,308 @@
+"""Async client for the FLO eMobility cloud API (the API used by the FLO mobile app).
+
+This module has no Home Assistant dependency so it can be tested standalone.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import secrets
+import time
+from typing import Any, Callable
+
+import aiohttp
+
+_LOGGER = logging.getLogger(__name__)
+
+BASE_URL = "https://emobility.flo.ca"
+ACCOUNT_ID = "6cedc65f-98e2-4651-bdb8-88ee4936c9ba"
+CLIENT_ID = "f270e301-24ae-45fb-804d-98b9639f6183"
+IDP_BASE_URL = f"https://auth.pingone.ca/{ACCOUNT_ID}/as"
+IDP_AUTHORIZE_URL = f"{IDP_BASE_URL}/authorize"
+IDP_TOKEN_URL = f"{IDP_BASE_URL}/token"
+SCOPE = "eMobility:all"
+
+HOMESTATION_URL = f"{BASE_URL}/v3.1/homestation"
+SESSIONS_URL = f"{BASE_URL}/v3.1/user/sessions"
+
+TIMEOUT = aiohttp.ClientTimeout(total=30)
+TOKEN_MARGIN_SECS = 120
+
+
+class FloError(Exception):
+    """Base error."""
+
+
+class FloAuthError(FloError):
+    """Credentials or tokens rejected."""
+
+
+class FloConnectionError(FloError):
+    """Network or server problem."""
+
+
+class FloCommandError(FloError):
+    """The API refused a request (HTTP 4xx/5xx other than 401)."""
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    return verifier, challenge
+
+
+class FloApi:
+    """FLO cloud API client.
+
+    `session` is used for API and token calls. The interactive PingOne login uses
+    its own short-lived session because it relies on cookies.
+    """
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        username: str,
+        password: str,
+        refresh_token: str | None = None,
+        on_refresh_token: Callable[[str], None] | None = None,
+    ) -> None:
+        self._session = session
+        self._username = username
+        self._password = password
+        self._refresh_token = refresh_token
+        self._on_refresh_token = on_refresh_token
+        self._access_token: str | None = None
+        self._expires_at = 0.0
+
+    @property
+    def refresh_token(self) -> str | None:
+        return self._refresh_token
+
+    # ------------------------------------------------------------------ auth
+    async def async_login(self) -> None:
+        """Full PingOne username/password + PKCE login."""
+        verifier, challenge = _pkce_pair()
+        try:
+            async with aiohttp.ClientSession(
+                cookie_jar=aiohttp.CookieJar(), timeout=TIMEOUT
+            ) as flow:
+                async with flow.post(
+                    IDP_AUTHORIZE_URL,
+                    data={
+                        "client_id": CLIENT_ID,
+                        "response_mode": "pi.flow",
+                        "response_type": "code",
+                        "scope": SCOPE,
+                        "code_challenge_method": "S256",
+                        "code_challenge": challenge,
+                    },
+                ) as resp:
+                    step = await resp.json(content_type=None)
+                if step.get("status") != "USERNAME_PASSWORD_REQUIRED":
+                    raise FloConnectionError(
+                        f"Unexpected login flow status: {step.get('status')}"
+                    )
+
+                check_url = step["_links"]["usernamePassword.check"]["href"]
+                async with flow.post(
+                    check_url,
+                    json={"username": self._username, "password": self._password},
+                    headers={
+                        "Content-Type": "application/vnd.pingidentity.usernamePassword.check+json"
+                    },
+                ) as resp:
+                    step = await resp.json(content_type=None)
+                if step.get("status") != "COMPLETED":
+                    codes = [d.get("code") for d in step.get("details") or []]
+                    if "INVALID_CREDENTIALS" in codes or resp.status in (400, 401):
+                        raise FloAuthError("Invalid FLO username or password")
+                    raise FloAuthError(
+                        f"Login needs an extra step ({step.get('status')}). "
+                        "Open the FLO app once and accept any prompt."
+                    )
+
+                async with flow.get(step["resumeUrl"]) as resp:
+                    step = await resp.json(content_type=None)
+                code = (step.get("authorizeResponse") or {}).get("code")
+                if not code:
+                    raise FloAuthError(f"No authorization code ({step.get('status')})")
+        except aiohttp.ClientError as err:
+            raise FloConnectionError(str(err)) from err
+
+        await self._token_request(
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "code_verifier": verifier,
+                "client_id": CLIENT_ID,
+            }
+        )
+
+    async def _async_refresh(self) -> None:
+        await self._token_request(
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": self._refresh_token,
+                "client_id": CLIENT_ID,
+            }
+        )
+
+    async def _token_request(self, data: dict[str, Any]) -> None:
+        try:
+            async with self._session.post(
+                IDP_TOKEN_URL, data=data, timeout=TIMEOUT
+            ) as resp:
+                body = await resp.json(content_type=None)
+                if resp.status in (400, 401):
+                    raise FloAuthError(f"Token request rejected: {body.get('error')}")
+                resp.raise_for_status()
+        except aiohttp.ClientError as err:
+            raise FloConnectionError(str(err)) from err
+
+        self._access_token = body["access_token"]
+        self._expires_at = time.monotonic() + int(body.get("expires_in", 3600))
+        new_refresh = body.get("refresh_token")
+        if new_refresh and new_refresh != self._refresh_token:
+            self._refresh_token = new_refresh
+            if self._on_refresh_token:
+                self._on_refresh_token(new_refresh)
+
+    async def _ensure_token(self) -> None:
+        if self._access_token and time.monotonic() < self._expires_at - TOKEN_MARGIN_SECS:
+            return
+        if self._refresh_token:
+            try:
+                await self._async_refresh()
+                return
+            except FloAuthError:
+                _LOGGER.debug("Refresh token rejected, doing a full login")
+        await self.async_login()
+
+    # ------------------------------------------------------------------- API
+    async def _request(self, method: str, url: str, json: Any = None) -> Any:
+        await self._ensure_token()
+        for attempt in (1, 2):
+            try:
+                async with self._session.request(
+                    method,
+                    url,
+                    json=json,
+                    headers={
+                        "Authorization": f"Bearer {self._access_token}",
+                        "Accept": "application/json",
+                    },
+                    timeout=TIMEOUT,
+                ) as resp:
+                    if resp.status == 401 and attempt == 1:
+                        self._access_token = None
+                        await self._ensure_token()
+                        continue
+                    if resp.status == 401:
+                        raise FloAuthError("API rejected the access token")
+                    if resp.status >= 400:
+                        text = (await resp.text())[:300]
+                        raise FloCommandError(
+                            f"{method} {url.removeprefix(BASE_URL)} -> HTTP {resp.status}: {text}"
+                        )
+                    body = await resp.read()
+                    if not body:
+                        return None
+                    try:
+                        return await resp.json(content_type=None)
+                    except ValueError:
+                        return body.decode(errors="replace")
+            except aiohttp.ClientError as err:
+                raise FloConnectionError(str(err)) from err
+        raise FloError("unreachable")
+
+    async def _get(self, url: str) -> Any:
+        return await self._request("GET", url)
+
+    # -------------------------------------------------------------- commands
+    # See docs/API_NOTES.md. `uid` is the
+    # station's chargingStationUid.
+    async def async_start_session(self, uid: str, evse_id: str = "1") -> None:
+        await self._request(
+            "POST",
+            f"{BASE_URL}/v3.1/homestation/chargingstation/{uid}/session/start",
+            {"evseId": evse_id, "connectorId": None},
+        )
+
+    async def async_stop_session(self, uid: str) -> None:
+        await self._request(
+            "POST", f"{BASE_URL}/v3.1/homestation/chargingstation/{uid}/session/stop"
+        )
+
+    async def async_opt_out_restrictions(
+        self, uid: str, restrictions: list[str] | None = None
+    ) -> None:
+        await self._request(
+            "POST",
+            f"{BASE_URL}/v3.1/homestation/chargingstation/{uid}/session/optoutrestrictions",
+            {"restrictions": restrictions or ["PowerRestrictionSchedule"]},
+        )
+
+    async def async_get_session_history(
+        self, uid: str, max_pages: int = 200
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Return (all past sessions, summary) for a home station, following nextLink."""
+        url: str | None = f"{BASE_URL}/v3.1/homestation/chargingstation/{uid}/session/history"
+        sessions: list[dict[str, Any]] = []
+        summary: dict[str, Any] = {}
+        seen: set[str] = set()
+        for _ in range(max_pages):
+            if not url or url in seen:
+                break
+            seen.add(url)
+            page = await self._request("GET", url) or {}
+            sessions.extend(page.get("sessions") or [])
+            summary = summary or (page.get("summary") or {})
+            nxt = page.get("nextLink")
+            if nxt and not nxt.startswith("http"):
+                nxt = f"{BASE_URL}/{nxt.lstrip('/')}"
+            url = nxt
+        return sessions, summary
+
+    async def async_get_month_summary(self, uid: str) -> dict[str, Any]:
+        return await self._request(
+            "GET", f"{BASE_URL}/v3.1/homestation/chargingstation/{uid}/session/summary"
+        ) or {}
+
+    async def async_set_schedule(self, uid: str, schedule: dict[str, Any]) -> Any:
+        return await self._request(
+            "PUT", f"{BASE_URL}/v3.1/homestation/{uid}/schedule", schedule
+        )
+
+    async def async_set_configuration(
+        self, uid: str, configurations: dict[str, Any]
+    ) -> Any:
+        return await self._request(
+            "PUT", f"{BASE_URL}/v3.1/homestation/{uid}/configuration", configurations
+        )
+
+    async def async_get_home_stations(self) -> list[dict[str, Any]]:
+        """Return the account's home stations (OCPI / v3.1 generation, e.g. X3, X6)."""
+        data = await self._get(HOMESTATION_URL)
+        stations = list(data.get("ocpiHomeStations") or [])
+        if data.get("legacyHomeStations"):
+            _LOGGER.info(
+                "Found %d legacy (v3.0) stations; they are not supported yet",
+                len(data["legacyHomeStations"]),
+            )
+        return stations
+
+    async def async_get_sessions(self) -> list[dict[str, Any]]:
+        """Return the user's charging sessions (active session first when present)."""
+        data = await self._get(SESSIONS_URL)
+        if isinstance(data, list):
+            return data
+        for key in ("items", "sessions", "data"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        return []

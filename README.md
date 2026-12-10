@@ -1,0 +1,128 @@
+# FLO EV Charger for Home Assistant
+
+Unofficial Home Assistant integration for **FLO home EV chargers** (tested with the **FLO Home X3**; should also work with the X6 and other units on FLO's newer "v3.1 / OCPI" platform).
+
+It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). No MQTT broker or extra container is needed.
+
+> ⚠️ Not affiliated with FLO / AddEnergie. FLO's API is undocumented and may change without notice.
+
+## Features
+
+### Sensors
+| Entity | Type | Notes |
+|---|---|---|
+| Status | sensor | Charger status (`Available`, `Charging`, …) |
+| Session state | sensor | `Idle` when nothing is plugged in |
+| Power | sensor (kW) | From the session (or amps × volts) |
+| Current / Current offered | sensor (A) | During a session |
+| Voltage | sensor (V) | During a session |
+| Session energy | sensor (kWh) | `total_increasing`, so it works with the Energy dashboard |
+| Maximum current | sensor (A) | Connector maximum (diagnostic) |
+| Last update | sensor | Last time FLO heard from the charger (diagnostic) |
+| Online / Vehicle connected / Charging | binary_sensor | |
+| Energy / Cost – last 31 days, last 12 months | sensor | From FLO's charging history summary |
+
+### Controls (experimental)
+| Entity | Type | What it does |
+|---|---|---|
+| Charging session | switch | **On** starts a charging session, **Off** stops it. A vehicle must be plugged in. |
+| Charging schedule | switch | Turns the FLO charging schedule on or off |
+| Current limit | number (6 A – connector max) | Sets the amps of every charging period in the schedule. Paused periods (0 A) stay paused. **Only takes effect while the schedule is on.** |
+| Charge now | button | Ignores the schedule for the current session (same as "charge now" in the app) |
+| Access | lock | Locked = restricted access (only your account can charge) |
+
+They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). The lock, schedule and current limit are confirmed on an X3; start/stop and "Charge now" aren't confirmed yet. After each command, the state refreshes right away and again after 10 and 30 seconds. If FLO refuses a command, the error appears in the Home Assistant UI.
+
+Data is refreshed every 60 seconds, and every 20 seconds while a vehicle is plugged in or charging.
+
+### Events
+The integration fires these events on the Home Assistant bus, which you can use as automation triggers:
+
+| Event | When |
+|---|---|
+| `flo_ev_session_started` | A charging session starts |
+| `flo_ev_session_ended` | The session ends |
+
+Event data: `station_uid`, `station_reference`, `session_id`, `session_state`, `energy_kwh`. Nothing is fired on the first poll after Home Assistant starts.
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: flo_ev_session_ended
+actions:
+  - action: notify.notify
+    data:
+      message: "Charging finished: {{ trigger.event.data.energy_kwh }} kWh"
+```
+
+### Charging history
+Past charging sessions (energy and cost) are imported into Home Assistant's long-term statistics as `flo_ev:<reference>_energy` (kWh) and `flo_ev:<reference>_cost`. You can add them to **Energy → Individual devices** to see your history from before the integration was installed.
+
+- The import runs at startup and every 6 hours.
+- Run it on demand with the `flo_ev.import_history` action.
+- Each import recalculates everything, so running it again never double-counts.
+
+## Requirements and limitations
+- A FLO account with a FLO **home** charger on FLO's newer platform. Tested on the **FLO Home X3** (firmware 3.2.4). Older X5 units on the "legacy" API aren't supported yet.
+- **Cloud only.** The charger has no local API, so the integration needs internet access and FLO's servers. If FLO is unreachable, entities become unavailable and come back on their own.
+- **Unofficial API.** FLO doesn't document it and can change it at any time. Start/stop and "Charge now" haven't been confirmed on every model yet.
+- Region: FLO operates in Canada and the US.
+
+## Installation
+
+### Marketplace (HACS)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=sirunderground&repository=ha-flo-ev&category=integration)
+
+1. Click the button above, or go to **Settings → Marketplace → ⋮ → Custom repositories** and add `https://github.com/sirunderground/ha-flo-ev` (category **Integration**).
+2. Install **FLO EV Charger**, then restart Home Assistant.
+
+### Manual
+Copy `custom_components/flo_ev` into your Home Assistant `config/custom_components/` folder, then restart.
+
+## Configuration
+Settings → Devices & services → **Add integration** → **FLO EV Charger** → enter your FLO app email and password.
+
+The password is stored in the config entry so the integration can log in again when the refresh token expires. If your password changes, Home Assistant asks you to re-authenticate. You can also change the email or password at any time with **⋮ → Reconfigure** on the integration.
+
+Chargers added to your FLO account later appear on their own. Chargers removed from the account have their device removed.
+
+## How data is updated
+- The FLO cloud is polled every **60 seconds**, or every **20 seconds** while a vehicle is plugged in or charging.
+- After a control is used, the state refreshes right away, then again after 10 and 30 seconds.
+- Charging history is imported every 6 hours.
+
+## Troubleshooting
+| Symptom | What to do |
+|---|---|
+| "Invalid email or password" during setup | Log out and back in to the FLO app with your email and password to check them. If you sign in to the app with Google or Apple, use **Forgot password** in the app to create a FLO password. |
+| Voltage, Current offered or Session energy show *unknown* | That's normal while no session is active. They fill in during a charge. |
+| A control shows "FLO refused the command: …" | Note the message, then open an issue with your diagnostics file. |
+| Entities are *unavailable* | FLO's cloud is unreachable, or the charger is offline. Check the **Online** sensor and the FLO app. |
+
+## Debugging
+Add this to `configuration.yaml`:
+
+```yaml
+logger:
+  logs:
+    custom_components.flo_ev: debug
+```
+
+Use **Download diagnostics** on the device page. Secrets (password, tokens, pairing code) are redacted.
+
+To test the API client outside Home Assistant:
+
+```bash
+pip install aiohttp
+python scripts/check_api.py
+```
+
+## Removal
+1. **Settings → Devices & services → FLO EV Charger → ⋮ → Delete.**
+2. Uninstall it from the Marketplace, or delete `custom_components/flo_ev`.
+3. Restart Home Assistant.
+
+Imported history statistics stay in the database until you delete them under **Developer tools → Statistics**.
+
+## Credits
+The FLO login flow and endpoints were first figured out in [glavoie/flo-x5-mqtt](https://github.com/glavoie/flo-x5-mqtt) and the [appaquet fork](https://github.com/appaquet/flo-x5-mqtt) (MIT).

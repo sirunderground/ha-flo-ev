@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.3.0
+- **Charging history:** past sessions are imported into long-term statistics (energy and cost). The import runs at startup, every 6 hours, and on demand with the `flo_ev.import_history` action.
+- New sensors: energy and cost over the last 31 days and the last 12 months.
+- Chargers added to the FLO account later are picked up on their own, and removed chargers have their device removed.
+- **Reconfigure** flow, to change the email or password.
+- Error messages from controls are now translated (English and French).
+- One command at a time is sent to FLO (`PARALLEL_UPDATES`).
+- Neutral brand icon.
+
+## 0.2.1
+- `flo_ev_session_started` / `flo_ev_session_ended` events.
+- Polling every 20 s while a vehicle is plugged in or charging.
+
+## 0.2.0
+- Controls: charging session switch, charging schedule switch, current limit, "Charge now" button, access lock.
+
+## 0.1.0
+- First release: read-only status, power, current, voltage, session energy and connectivity sensors.

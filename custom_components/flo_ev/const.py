@@ -1,0 +1,18 @@
+"""Constants for the FLO EV Charger integration."""
+
+from datetime import timedelta
+
+DOMAIN = "flo_ev"
+MANUFACTURER = "FLO"
+
+CONF_REFRESH_TOKEN = "refresh_token"
+
+UPDATE_INTERVAL = timedelta(seconds=60)
+FAST_UPDATE_INTERVAL = timedelta(seconds=20)  # while plugged in / charging
+
+# Session states reported by FLO while a vehicle is plugged in.
+ACTIVE_SESSION_STATES = {"Charging", "NotCharging", "SuspendedEV", "SuspendedEVSE"}
+
+# Events fired on the Home Assistant bus.
+EVENT_SESSION_STARTED = "flo_ev_session_started"
+EVENT_SESSION_ENDED = "flo_ev_session_ended"

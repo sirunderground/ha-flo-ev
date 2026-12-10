@@ -1,0 +1,131 @@
+"""Import FLO charging-session history into Home Assistant long-term statistics.
+
+Each finished session (start, end, Wh, cost) is spread evenly over the hours it
+covers, then written as two external statistics:
+
+  flo_ev:<ref>_energy  (kWh, sum)  -> usable in Energy > Individual devices
+  flo_ev:<ref>_cost    (currency, sum)
+
+The whole history is recomputed on every import, so re-running it is safe
+(rows for the same hour are overwritten, never added twice).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+import logging
+from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
+
+HOUR = timedelta(hours=1)
+
+
+def _parse(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:  # FLO dates without offset are treated as UTC
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def hourly_buckets(
+    sessions: list[dict[str, Any]],
+) -> tuple[dict[datetime, float], dict[datetime, float], str | None]:
+    """Return ({hour: kWh}, {hour: cost}, currency) for finished sessions."""
+    energy: dict[datetime, float] = defaultdict(float)
+    cost: dict[datetime, float] = defaultdict(float)
+    currency = None
+    for s in sessions:
+        start, end = _parse(s.get("startDate")), _parse(s.get("endDate"))
+        kwh = (s.get("energyTransferredWh") or 0) / 1000
+        if start is None or end is None or end <= start or kwh <= 0:
+            continue
+        price = s.get("energyCost")
+        currency = currency or s.get("currency")
+        total = (end - start).total_seconds()
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            overlap = (min(end, hour + HOUR) - max(start, hour)).total_seconds()
+            if overlap > 0:
+                share = overlap / total
+                energy[hour] += kwh * share
+                if isinstance(price, (int, float)):
+                    cost[hour] += price * share
+            hour += HOUR
+    return dict(energy), dict(cost), currency
+
+
+def cumulative_rows(buckets: dict[datetime, float]) -> list[dict[str, Any]]:
+    rows, running = [], 0.0
+    for hour in sorted(buckets):
+        running += buckets[hour]
+        rows.append({"start": hour, "state": round(running, 4), "sum": round(running, 4)})
+    return rows
+
+
+def statistic_ids(ref: str) -> tuple[str, str]:
+    slug = "".join(c if c.isalnum() else "_" for c in ref.lower())
+    return f"flo_ev:{slug}_energy", f"flo_ev:{slug}_cost"
+
+
+async def async_import_history(hass, api, uid: str, ref: str, name: str) -> dict[str, Any]:
+    """Fetch the station's history and write it as external statistics."""
+    # Imported here so the pure helpers above stay testable without Home Assistant.
+    from homeassistant.components.recorder.models import StatisticMeanType
+    from homeassistant.components.recorder.statistics import async_add_external_statistics
+    from homeassistant.const import UnitOfEnergy
+
+    sessions, summary = await api.async_get_session_history(uid)
+    energy, cost, currency = hourly_buckets(sessions)
+    energy_id, cost_id = statistic_ids(ref)
+
+    if energy:
+        async_add_external_statistics(
+            hass,
+            {
+                "source": "flo_ev",
+                "statistic_id": energy_id,
+                "name": f"{name} energy (history)",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+                "unit_class": "energy",
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            },
+            cumulative_rows(energy),
+        )
+    if cost and currency:
+        async_add_external_statistics(
+            hass,
+            {
+                "source": "flo_ev",
+                "statistic_id": cost_id,
+                "name": f"{name} cost (history)",
+                "unit_of_measurement": currency,
+                "unit_class": None,
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            },
+            cumulative_rows(cost),
+        )
+
+    starts = [d for d in (_parse(s.get("startDate")) for s in sessions) if d]
+    result = {
+        "sessions": len(sessions),
+        "hours": len(energy),
+        "total_kwh": round(sum(energy.values()), 2),
+        "total_cost": round(sum(cost.values()), 2) if cost else None,
+        "currency": currency,
+        "first_session": min(starts).isoformat() if starts else None,
+        "last_session": max(starts).isoformat() if starts else None,
+        "energy_statistic": energy_id,
+        "cost_statistic": cost_id if cost and currency else None,
+        "summary": summary,
+    }
+    _LOGGER.info("FLO history imported for %s: %s", ref, {k: v for k, v in result.items() if k != "summary"})
+    return result

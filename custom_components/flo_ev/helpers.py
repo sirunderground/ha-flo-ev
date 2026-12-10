@@ -1,0 +1,80 @@
+"""Helpers to read and rewrite FLO station data for commands."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from .coordinator import FloStationData
+
+MIN_AMPS = 6
+
+
+def evse_status(d: FloStationData) -> str | None:
+    return (d.station.get("evse") or {}).get("status")
+
+
+def evse_id(d: FloStationData) -> str:
+    return str((d.station.get("evse") or {}).get("id") or "1")
+
+
+def max_amps(d: FloStationData) -> int:
+    connectors = (d.station.get("evse") or {}).get("connectors") or []
+    try:
+        return int(connectors[0]["maxAmperage"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return int(d.station.get("maxOutput") or 40)
+
+
+def is_charging(d: FloStationData) -> bool:
+    return evse_status(d) == "Charging" or (
+        d.active and (d.session or {}).get("sessionState") == "Charging"
+    )
+
+
+def configurations(d: FloStationData) -> dict[str, Any]:
+    return copy.deepcopy(
+        (d.station.get("stationPreferences") or {}).get("configurations") or {}
+    )
+
+
+def restricted_access(d: FloStationData) -> bool | None:
+    value = (configurations(d).get("restrictedAccess") or {}).get("value")
+    return None if value is None else bool(value)
+
+
+def schedule(d: FloStationData) -> dict[str, Any] | None:
+    sched = d.station.get("schedule")
+    return copy.deepcopy(sched) if isinstance(sched, dict) else None
+
+
+def _periods(sched: dict[str, Any]):
+    for season in sched.get("seasons") or []:
+        for cs in season.get("chargingSchedules") or []:
+            yield from cs.get("timePeriods") or []
+
+
+def schedule_limit(d: FloStationData) -> int | None:
+    """Highest powerOutput (A) among the schedule's charging periods."""
+    sched = schedule(d)
+    if not sched:
+        return None
+    values = [p.get("powerOutput") or 0 for p in _periods(sched)]
+    values = [v for v in values if v > 0]
+    return int(max(values)) if values else None
+
+
+def schedule_with_limit(d: FloStationData, amps: int) -> dict[str, Any] | None:
+    """Copy of the schedule where every charging period (powerOutput > 0) uses `amps`.
+
+    Paused periods (powerOutput 0) are left alone, so the time windows don't change.
+    """
+    sched = schedule(d)
+    if not sched:
+        return None
+    changed = False
+    for period in _periods(sched):
+        if (period.get("powerOutput") or 0) > 0:
+            period["powerOutput"] = amps
+            changed = True
+    return sched if changed else None

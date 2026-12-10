@@ -1,0 +1,20 @@
+{
+  "domain": "flo_ev",
+  "name": "FLO EV Charger",
+  "codeowners": [
+    "@sirunderground"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
+  "documentation": "https://github.com/sirunderground/ha-flo-ev",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/sirunderground/ha-flo-ev/issues",
+  "loggers": [
+    "custom_components.flo_ev"
+  ],
+  "requirements": [],
+  "version": "0.3.0"
+}
