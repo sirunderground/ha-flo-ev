@@ -133,6 +133,21 @@
     },
     "no_charging_period": {
       "message": "The FLO schedule has no charging period to apply a limit to. Create a schedule in the FLO app first."
+    },
+    "update_failed": {
+      "message": "Error talking to FLO: {error}"
+    },
+    "auth_failed": {
+      "message": "FLO rejected the login: {error}"
+    },
+    "history_import_failed": {
+      "message": "FLO history import failed: {error}"
+    }
+  },
+  "issues": {
+    "station_offline": {
+      "title": "FLO charger {reference} is offline",
+      "description": "FLO hasn't been able to reach charger {reference} for more than {hours} hours. Check that the charger has power and that its Wi-Fi network is working, then check the charger in the FLO app. This message disappears on its own once the charger is back online."
     }
   }
 }

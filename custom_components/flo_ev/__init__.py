@@ -17,7 +17,10 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 from homeassistant.helpers.event import async_track_time_interval
 
 from .api import FloApi, FloError
@@ -64,7 +67,11 @@ async def async_setup(hass: HomeAssistant, config) -> bool:
             try:
                 out.update(await _async_import_all(hass, entry.runtime_data))
             except FloError as err:
-                raise HomeAssistantError(f"FLO history import failed: {err}") from err
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="history_import_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
         return {ref: {k: v for k, v in r.items() if k != "summary"} for ref, r in out.items()}
 
     hass.services.async_register(
@@ -87,6 +94,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
         entry.data[CONF_PASSWORD],
         refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
         on_refresh_token=_save_refresh_token,
+        login_session=async_create_clientsession(hass),
     )
     coordinator = FloCoordinator(hass, entry, api)
     await coordinator.async_config_entry_first_refresh()

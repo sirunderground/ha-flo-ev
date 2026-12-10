@@ -1,0 +1,107 @@
+{
+  "ocpiHomeStations": [
+    {
+      "chargingStationUid": "station-uid-1",
+      "chargingStationId": "station-id-1",
+      "physicalReference": "TEST123",
+      "ssid": "AP_FLO_TEST123",
+      "connectionStatus": "Online",
+      "evse": {
+        "id": "1",
+        "status": "Available",
+        "capabilities": [
+          "RemoteStartStop"
+        ],
+        "connectors": [
+          {
+            "type": "IEC_62196_T1",
+            "maxAmperage": 40,
+            "lastUpdated": "2026-12-08T14:03:33.255+00:00"
+          }
+        ],
+        "lastUpdated": "2026-12-08T14:03:33.255+00:00"
+      },
+      "vendor": "flo",
+      "model": "FLO Home X3",
+      "maxOutput": 50,
+      "modelType": "X3",
+      "firmwareVersion": "3.2.4",
+      "lastUpdated": "2026-12-08T14:03:33.255+00:00",
+      "schedule": {
+        "kind": "manual",
+        "isEnabled": false,
+        "seasons": [
+          {
+            "startDate": {
+              "month": 1,
+              "day": 1
+            },
+            "endDate": {
+              "month": 12,
+              "day": 31
+            },
+            "chargingSchedules": [
+              {
+                "days": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "timePeriods": [
+                  {
+                    "startTime": 1200,
+                    "endTime": 360,
+                    "powerOutput": 40
+                  },
+                  {
+                    "startTime": 360,
+                    "endTime": 1200,
+                    "powerOutput": 0
+                  }
+                ]
+              },
+              {
+                "days": [
+                  5,
+                  6
+                ],
+                "timePeriods": [
+                  {
+                    "startTime": 0,
+                    "endTime": 1440,
+                    "powerOutput": 40
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "demandResponse": {
+        "upcoming": []
+      },
+      "stationPreferences": {
+        "nickname": "",
+        "configurations": {
+          "recurringChargingProfile": {
+            "version": "1.0.0",
+            "value": true
+          },
+          "restrictedAccess": {
+            "version": "1.0.0",
+            "value": false
+          },
+          "timezone": {
+            "version": "1.0.0",
+            "value": "America/Toronto"
+          }
+        }
+      },
+      "associationCode": "SECRET-CODE",
+      "networkType": "Local"
+    }
+  ],
+  "legacyHomeStations": []
+}

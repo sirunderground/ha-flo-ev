@@ -60,8 +60,9 @@ def _pkce_pair() -> tuple[str, str]:
 class FloApi:
     """FLO cloud API client.
 
-    `session` is used for API and token calls. The interactive PingOne login uses
-    its own short-lived session because it relies on cookies.
+    `session` is used for API and token calls. The interactive PingOne login relies on
+    cookies, so it uses `login_session` (a session with its own cookie jar, e.g. from
+    Home Assistant's async_create_clientsession) or, if none is given, a temporary one.
     """
 
     def __init__(
@@ -71,8 +72,10 @@ class FloApi:
         password: str,
         refresh_token: str | None = None,
         on_refresh_token: Callable[[str], None] | None = None,
+        login_session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._session = session
+        self._login_session = login_session
         self._username = username
         self._password = password
         self._refresh_token = refresh_token
@@ -89,49 +92,15 @@ class FloApi:
         """Full PingOne username/password + PKCE login."""
         verifier, challenge = _pkce_pair()
         try:
-            async with aiohttp.ClientSession(
-                cookie_jar=aiohttp.CookieJar(), timeout=TIMEOUT
-            ) as flow:
-                async with flow.post(
-                    IDP_AUTHORIZE_URL,
-                    data={
-                        "client_id": CLIENT_ID,
-                        "response_mode": "pi.flow",
-                        "response_type": "code",
-                        "scope": SCOPE,
-                        "code_challenge_method": "S256",
-                        "code_challenge": challenge,
-                    },
-                ) as resp:
-                    step = await resp.json(content_type=None)
-                if step.get("status") != "USERNAME_PASSWORD_REQUIRED":
-                    raise FloConnectionError(
-                        f"Unexpected login flow status: {step.get('status')}"
-                    )
-
-                check_url = step["_links"]["usernamePassword.check"]["href"]
-                async with flow.post(
-                    check_url,
-                    json={"username": self._username, "password": self._password},
-                    headers={
-                        "Content-Type": "application/vnd.pingidentity.usernamePassword.check+json"
-                    },
-                ) as resp:
-                    step = await resp.json(content_type=None)
-                if step.get("status") != "COMPLETED":
-                    codes = [d.get("code") for d in step.get("details") or []]
-                    if "INVALID_CREDENTIALS" in codes or resp.status in (400, 401):
-                        raise FloAuthError("Invalid FLO username or password")
-                    raise FloAuthError(
-                        f"Login needs an extra step ({step.get('status')}). "
-                        "Open the FLO app once and accept any prompt."
-                    )
-
-                async with flow.get(step["resumeUrl"]) as resp:
-                    step = await resp.json(content_type=None)
-                code = (step.get("authorizeResponse") or {}).get("code")
-                if not code:
-                    raise FloAuthError(f"No authorization code ({step.get('status')})")
+            if self._login_session is not None:
+                # Shared session from Home Assistant: start each login with no cookies.
+                self._login_session.cookie_jar.clear()
+                code = await self._async_authorize(self._login_session, challenge)
+            else:
+                async with aiohttp.ClientSession(
+                    cookie_jar=aiohttp.CookieJar(), timeout=TIMEOUT
+                ) as flow:
+                    code = await self._async_authorize(flow, challenge)
         except aiohttp.ClientError as err:
             raise FloConnectionError(str(err)) from err
 
@@ -143,6 +112,48 @@ class FloApi:
                 "client_id": CLIENT_ID,
             }
         )
+
+    async def _async_authorize(self, flow: aiohttp.ClientSession, challenge: str) -> str:
+        """Run the PingOne pi.flow steps and return the authorization code."""
+        async with flow.post(
+            IDP_AUTHORIZE_URL,
+            data={
+                "client_id": CLIENT_ID,
+                "response_mode": "pi.flow",
+                "response_type": "code",
+                "scope": SCOPE,
+                "code_challenge_method": "S256",
+                "code_challenge": challenge,
+            },
+            timeout=TIMEOUT,
+        ) as resp:
+            step = await resp.json(content_type=None)
+        if step.get("status") != "USERNAME_PASSWORD_REQUIRED":
+            raise FloConnectionError(f"Unexpected login flow status: {step.get('status')}")
+
+        check_url = step["_links"]["usernamePassword.check"]["href"]
+        async with flow.post(
+            check_url,
+            json={"username": self._username, "password": self._password},
+            headers={"Content-Type": "application/vnd.pingidentity.usernamePassword.check+json"},
+            timeout=TIMEOUT,
+        ) as resp:
+            step = await resp.json(content_type=None)
+        if step.get("status") != "COMPLETED":
+            codes = [d.get("code") for d in step.get("details") or []]
+            if "INVALID_CREDENTIALS" in codes or resp.status in (400, 401):
+                raise FloAuthError("Invalid FLO username or password")
+            raise FloAuthError(
+                f"Login needs an extra step ({step.get('status')}). "
+                "Open the FLO app once and accept any prompt."
+            )
+
+        async with flow.get(step["resumeUrl"], timeout=TIMEOUT) as resp:
+            step = await resp.json(content_type=None)
+        code = (step.get("authorizeResponse") or {}).get("code")
+        if not code:
+            raise FloAuthError(f"No authorization code ({step.get('status')})")
+        return code
 
     async def _async_refresh(self) -> None:
         await self._token_request(
@@ -219,7 +230,7 @@ class FloApi:
                         return body.decode(errors="replace")
             except aiohttp.ClientError as err:
                 raise FloConnectionError(str(err)) from err
-        raise FloError("unreachable")
+        raise FloError("unreachable")  # pragma: no cover
 
     async def _get(self, url: str) -> Any:
         return await self._request("GET", url)

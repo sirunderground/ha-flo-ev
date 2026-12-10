@@ -16,3 +16,6 @@ ACTIVE_SESSION_STATES = {"Charging", "NotCharging", "SuspendedEV", "SuspendedEVS
 # Events fired on the Home Assistant bus.
 EVENT_SESSION_STARTED = "flo_ev_session_started"
 EVENT_SESSION_ENDED = "flo_ev_session_ended"
+
+# Raise a repair issue when a charger stays offline this long.
+OFFLINE_ISSUE_AFTER = timedelta(hours=3)

@@ -133,6 +133,21 @@
     },
     "no_charging_period": {
       "message": "L'horaire FLO n'a aucune période de recharge où appliquer une limite. Créez d'abord un horaire dans l'application FLO."
+    },
+    "update_failed": {
+      "message": "Erreur de communication avec FLO : {error}"
+    },
+    "auth_failed": {
+      "message": "FLO a refusé la connexion : {error}"
+    },
+    "history_import_failed": {
+      "message": "L'importation de l'historique FLO a échoué : {error}"
+    }
+  },
+  "issues": {
+    "station_offline": {
+      "title": "La borne FLO {reference} est hors ligne",
+      "description": "FLO n'arrive pas à joindre la borne {reference} depuis plus de {hours} heures. Vérifiez que la borne est alimentée et que son réseau Wi-Fi fonctionne, puis vérifiez la borne dans l'application FLO. Ce message disparaît de lui-même lorsque la borne est de nouveau en ligne."
     }
   }
 }

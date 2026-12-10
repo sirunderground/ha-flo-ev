@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+- Test suite with 100% coverage, run in CI.
+- Repair issue when a charger has been offline for 3 hours.
+- Entity icons (`icons.json`).
+- All error messages are translated (English and French).
+- *Current offered* and *Last update* are disabled by default.
+- The login uses a web session managed by Home Assistant.
+- Fix: follow-up refreshes after a command are cancelled when the integration unloads.
+- Documentation: use cases, automation examples, supported devices, setup fields.
+
 ## 0.3.0
 - **Charging history:** past sessions are imported into long-term statistics (energy and cost). The import runs at startup, every 6 hours, and on demand with the `flo_ev.import_history` action.
 - New sensors: energy and cost over the last 31 days and the last 12 months.

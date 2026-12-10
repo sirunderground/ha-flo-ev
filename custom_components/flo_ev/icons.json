@@ -1,0 +1,93 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "default": "mdi:cloud-check",
+        "state": {
+          "off": "mdi:cloud-off-outline"
+        }
+      },
+      "vehicle_connected": {
+        "default": "mdi:ev-plug-type1",
+        "state": {
+          "off": "mdi:power-plug-off-outline"
+        }
+      },
+      "charging": {
+        "default": "mdi:battery-charging",
+        "state": {
+          "off": "mdi:battery-outline"
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:ev-station"
+      },
+      "session_state": {
+        "default": "mdi:car-electric"
+      },
+      "current_offered": {
+        "default": "mdi:current-ac"
+      },
+      "session_energy": {
+        "default": "mdi:lightning-bolt"
+      },
+      "max_current": {
+        "default": "mdi:gauge-full"
+      },
+      "last_update": {
+        "default": "mdi:update"
+      },
+      "energy_31_days": {
+        "default": "mdi:calendar-month"
+      },
+      "energy_12_months": {
+        "default": "mdi:calendar-range"
+      },
+      "cost_31_days": {
+        "default": "mdi:cash"
+      },
+      "cost_12_months": {
+        "default": "mdi:cash-multiple"
+      }
+    },
+    "switch": {
+      "charging_control": {
+        "default": "mdi:ev-station",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "schedule": {
+        "default": "mdi:calendar-clock",
+        "state": {
+          "off": "mdi:calendar-remove"
+        }
+      }
+    },
+    "number": {
+      "current_limit": {
+        "default": "mdi:current-ac"
+      }
+    },
+    "button": {
+      "charge_now": {
+        "default": "mdi:flash"
+      }
+    },
+    "lock": {
+      "access": {
+        "default": "mdi:lock",
+        "state": {
+          "unlocked": "mdi:lock-open-variant"
+        }
+      }
+    }
+  },
+  "services": {
+    "import_history": {
+      "service": "mdi:history"
+    }
+  }
+}

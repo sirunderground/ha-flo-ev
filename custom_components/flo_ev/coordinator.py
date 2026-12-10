@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -19,6 +23,7 @@ from .const import (
     EVENT_SESSION_ENDED,
     EVENT_SESSION_STARTED,
     FAST_UPDATE_INTERVAL,
+    OFFLINE_ISSUE_AFTER,
     UPDATE_INTERVAL,
 )
 
@@ -67,6 +72,8 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         )
         self.api = api
         self._in_session: dict[str, bool] = {}
+        self._offline_since: dict[str, datetime] = {}
+        self._pending_refreshes: list[Callable[[], None]] = []
         # Last history import result per station uid (set by history import).
         self.history: dict[str, dict[str, Any]] = {}
 
@@ -75,9 +82,17 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
             stations = await self.api.async_get_home_stations()
             sessions = await self.api.async_get_sessions()
         except FloAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="auth_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
         except FloError as err:
-            raise UpdateFailed(f"Error talking to FLO: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
         data = FloData(raw_sessions=sessions)
         for station in stations:
@@ -101,6 +116,7 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
             self.update_interval = new_interval
 
         self._fire_session_events(data)
+        self._update_offline_issues(data)
         return data
 
     def _fire_session_events(self, data: FloData) -> None:
@@ -135,6 +151,41 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         def _refresh(_now=None) -> None:
             self.hass.async_create_task(self.async_request_refresh())
 
+        # A new command supersedes the follow-up refreshes of the previous one.
+        self._cancel_pending_refreshes()
         _refresh()
         for delay in (10, 30):
-            async_call_later(self.hass, delay, _refresh)
+            self._pending_refreshes.append(async_call_later(self.hass, delay, _refresh))
+
+    async def async_shutdown(self) -> None:
+        """Cancel delayed refreshes when the config entry unloads."""
+        self._cancel_pending_refreshes()
+        await super().async_shutdown()
+
+    def _cancel_pending_refreshes(self) -> None:
+        while self._pending_refreshes:
+            self._pending_refreshes.pop()()
+
+    def _update_offline_issues(self, data: FloData) -> None:
+        """Raise a repair issue when a charger has been offline for a while; clear it when back."""
+        now = dt_util.utcnow()
+        for uid, st in data.stations.items():
+            issue_id = f"station_offline_{uid}"
+            if st.station.get("connectionStatus") == "Online":
+                self._offline_since.pop(uid, None)
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+                continue
+            since = self._offline_since.setdefault(uid, now)
+            if now - since >= OFFLINE_ISSUE_AFTER:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="station_offline",
+                    translation_placeholders={
+                        "reference": st.station.get("physicalReference") or uid[:8],
+                        "hours": str(int(OFFLINE_ISSUE_AFTER.total_seconds() // 3600)),
+                    },
+                )

@@ -35,6 +35,13 @@ They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). The lock,
 
 Data is refreshed every 60 seconds, and every 20 seconds while a vehicle is plugged in or charging.
 
+## Use cases
+- **Charge off-peak:** turn the charging schedule on, or start and stop the session from an automation based on your electricity rate.
+- **Peak events:** during a utility peak (for example Hydro-Québec winter credits), lower the current limit or pause charging, then restore it.
+- **Solar:** raise or lower the current limit to follow your solar production.
+- **Know when it's done:** get a notification when a session ends, with the energy delivered.
+- **Track energy and cost:** add the charger's energy to the Energy dashboard, with your past history imported.
+
 ### Events
 The integration fires these events on the Home Assistant bus, which you can use as automation triggers:
 
@@ -55,12 +62,65 @@ actions:
       message: "Charging finished: {{ trigger.event.data.energy_kwh }} kWh"
 ```
 
+## Automation examples
+
+Lower the charging current during a utility peak period, then restore it. The schedule must be on for the limit to apply:
+
+```yaml
+triggers:
+  - trigger: time
+    at: "06:00:00"
+    id: peak
+  - trigger: time
+    at: "09:00:00"
+    id: normal
+actions:
+  - action: number.set_value
+    target:
+      entity_id: number.flo_abc1234_current_limit
+    data:
+      value: "{{ 16 if trigger.id == 'peak' else 40 }}"
+```
+
+Pause charging when the house uses too much power, and resume when it drops:
+
+```yaml
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.house_power
+    above: 15000
+    id: pause
+  - trigger: numeric_state
+    entity_id: sensor.house_power
+    below: 10000
+    for: "00:05:00"
+    id: resume
+conditions:
+  - condition: state
+    entity_id: binary_sensor.flo_abc1234_vehicle_connected
+    state: "on"
+actions:
+  - action: "switch.turn_{{ 'off' if trigger.id == 'pause' else 'on' }}"
+    target:
+      entity_id: switch.flo_abc1234_charging_session
+```
+
+Replace `flo_abc1234` with your charger's entity IDs.
+
 ### Charging history
 Past charging sessions (energy and cost) are imported into Home Assistant's long-term statistics as `flo_ev:<reference>_energy` (kWh) and `flo_ev:<reference>_cost`. You can add them to **Energy → Individual devices** to see your history from before the integration was installed.
 
 - The import runs at startup and every 6 hours.
 - Run it on demand with the `flo_ev.import_history` action.
 - Each import recalculates everything, so running it again never double-counts.
+
+## Supported devices
+| Device | Status |
+|---|---|
+| FLO Home X3 | ✅ Tested (firmware 3.2.4) |
+| FLO Home X6 / X8 | Expected to work (same platform), not tested |
+| FLO Home X5 and older units on FLO's "legacy" API | ❌ Not supported yet |
+| FLO public or commercial stations | ❌ Not supported |
 
 ## Requirements and limitations
 - A FLO account with a FLO **home** charger on FLO's newer platform. Tested on the **FLO Home X3** (firmware 3.2.4). Older X5 units on the "legacy" API aren't supported yet.
@@ -80,7 +140,14 @@ Past charging sessions (energy and cost) are imported into Home Assistant's long
 Copy `custom_components/flo_ev` into your Home Assistant `config/custom_components/` folder, then restart.
 
 ## Configuration
-Settings → Devices & services → **Add integration** → **FLO EV Charger** → enter your FLO app email and password.
+Settings → Devices & services → **Add integration** → **FLO EV Charger**, then fill in:
+
+| Field | What to enter |
+|---|---|
+| **Email** | The email you use to sign in to the FLO mobile app. |
+| **Password** | Your FLO app password. If you sign in to the app with Google or Apple, first create a password with **Forgot password** in the app. |
+
+The integration has no other options.
 
 The password is stored in the config entry so the integration can log in again when the refresh token expires. If your password changes, Home Assistant asks you to re-authenticate. You can also change the email or password at any time with **⋮ → Reconfigure** on the integration.
 
@@ -98,6 +165,8 @@ Chargers added to your FLO account later appear on their own. Chargers removed f
 | Voltage, Current offered or Session energy show *unknown* | That's normal while no session is active. They fill in during a charge. |
 | A control shows "FLO refused the command: …" | Note the message, then open an issue with your diagnostics file. |
 | Entities are *unavailable* | FLO's cloud is unreachable, or the charger is offline. Check the **Online** sensor and the FLO app. |
+| A repair says the charger is offline | FLO hasn't reached the charger for 3 hours. Check its power and Wi-Fi. The repair clears itself once the charger is back online. |
+| *Current offered* or *Last update* is missing | These are disabled by default. Enable them on the device page. |
 
 ## Debugging
 Add this to `configuration.yaml`:

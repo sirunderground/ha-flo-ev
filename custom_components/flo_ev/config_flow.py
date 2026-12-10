@@ -10,7 +10,10 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 
 from .api import FloApi, FloAuthError, FloError
 from .const import CONF_REFRESH_TOKEN, DOMAIN
@@ -29,7 +32,12 @@ class FloConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _validate(self, username: str, password: str) -> tuple[str | None, str | None]:
         """Return (refresh_token, error_key)."""
-        api = FloApi(async_get_clientsession(self.hass), username, password)
+        api = FloApi(
+            async_get_clientsession(self.hass),
+            username,
+            password,
+            login_session=async_create_clientsession(self.hass),
+        )
         try:
             await api.async_login()
             stations = await api.async_get_home_stations()

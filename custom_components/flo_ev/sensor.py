@@ -50,10 +50,9 @@ def _active(d: FloStationData, *keys: str) -> float | None:
 
 
 def _power_kw(d: FloStationData) -> float | None:
-    if not d.active or not d.session:
-        return None
+    """kW from the active session (only called while a session is active)."""
     for key in ("power", "powerKw", "currentPower"):
-        if (v := _num(d.session.get(key))) is not None:
+        if (v := _num((d.session or {}).get(key))) is not None:
             return v
     amps, volts = _active(d, "amperage", "current"), _active(d, "voltage")
     if amps is None or volts is None:
@@ -110,6 +109,7 @@ SENSORS: tuple[FloSensorDescription, ...] = (
     ),
     FloSensorDescription(
         key="current_offered",
+        entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -139,6 +139,7 @@ SENSORS: tuple[FloSensorDescription, ...] = (
     ),
     FloSensorDescription(
         key="last_update",
+        entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda d: _ts(d.station.get("lastUpdated")),
