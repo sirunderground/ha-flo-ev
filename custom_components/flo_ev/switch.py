@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
+from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities, flo_error
 from .helpers import evse_id, is_charging, schedule
 
@@ -30,7 +31,7 @@ class FloChargingSwitch(FloEntity, SwitchEntity):
 
     _attr_device_class = SwitchDeviceClass.SWITCH
 
-    def __init__(self, coordinator, uid: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
         super().__init__(coordinator, uid, "charging_control")
 
     @property
@@ -49,7 +50,7 @@ class FloChargingSwitch(FloEntity, SwitchEntity):
 class FloScheduleSwitch(FloEntity, SwitchEntity):
     """Enable/disable the charging schedule (which also carries the current limit)."""
 
-    def __init__(self, coordinator, uid: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
         super().__init__(coordinator, uid, "schedule")
 
     @property

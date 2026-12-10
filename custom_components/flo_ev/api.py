@@ -153,7 +153,7 @@ class FloApi:
         code = (step.get("authorizeResponse") or {}).get("code")
         if not code:
             raise FloAuthError(f"No authorization code ({step.get('status')})")
-        return code
+        return str(code)
 
     async def _async_refresh(self) -> None:
         await self._token_request(
@@ -312,8 +312,8 @@ class FloApi:
         """Return the user's charging sessions (active session first when present)."""
         data = await self._get(SESSIONS_URL)
         if isinstance(data, list):
-            return data
+            return list(data)
         for key in ("items", "sessions", "data"):
             if isinstance(data.get(key), list):
-                return data[key]
+                return list(data[key])
         return []

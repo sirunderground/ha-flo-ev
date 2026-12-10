@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
+from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities, flo_error
 from .helpers import configurations, restricted_access
 
@@ -28,7 +29,7 @@ async def async_setup_entry(
 class FloAccessLock(FloEntity, LockEntity):
     """Locked = restricted access on (only the owner's account can charge)."""
 
-    def __init__(self, coordinator, uid: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
         super().__init__(coordinator, uid, "access")
 
     @property

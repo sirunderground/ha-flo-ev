@@ -6,7 +6,10 @@ from collections.abc import Mapping
 import logging
 from typing import Any
 
-import voluptuous as vol
+try:  # Home Assistant 2026+ uses probatio (a voluptuous fork)
+    import probatio as vol
+except ImportError:  # pragma: no cover - older Home Assistant
+    import voluptuous as vol  # type: ignore[no-redef]
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME

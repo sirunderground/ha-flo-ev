@@ -11,7 +11,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import FloError
 from .const import DOMAIN, MANUFACTURER
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 
 from .coordinator import FloCoordinator, FloStationData
 
@@ -55,7 +56,7 @@ class FloEntity(CoordinatorEntity[FloCoordinator]):
     def uid(self) -> str:
         return self._uid
 
-    async def _async_command(self, coro) -> None:
+    async def _async_command(self, coro: Awaitable[Any]) -> None:
         """Run an API command, surface errors in the UI, then refresh state."""
         try:
             await coro
@@ -90,4 +91,5 @@ def async_setup_station_entities(
         async_add_entities([e for uid in new for e in factory(uid)])
 
     _add_new()
+    assert coordinator.config_entry is not None
     coordinator.config_entry.async_on_unload(coordinator.async_add_listener(_add_new))

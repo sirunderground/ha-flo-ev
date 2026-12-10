@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator
 from typing import Any
 
 from .coordinator import FloStationData
@@ -48,7 +49,7 @@ def schedule(d: FloStationData) -> dict[str, Any] | None:
     return copy.deepcopy(sched) if isinstance(sched, dict) else None
 
 
-def _periods(sched: dict[str, Any]):
+def _periods(sched: dict[str, Any]) -> Iterator[dict[str, Any]]:
     for season in sched.get("seasons") or []:
         for cs in season.get("chargingSchedules") or []:
             yield from cs.get("timePeriods") or []

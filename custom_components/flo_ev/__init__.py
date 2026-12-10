@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers import config_validation as cv
@@ -22,6 +23,7 @@ from homeassistant.helpers.aiohttp_client import (
     async_get_clientsession,
 )
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.typing import ConfigType
 
 from .api import FloApi, FloError
 from .const import CONF_REFRESH_TOKEN, DOMAIN
@@ -46,9 +48,11 @@ HISTORY_INTERVAL = timedelta(hours=6)
 SERVICE_IMPORT_HISTORY = "import_history"
 
 
-async def _async_import_all(hass: HomeAssistant, coordinator: FloCoordinator) -> dict:
+async def _async_import_all(
+    hass: HomeAssistant, coordinator: FloCoordinator
+) -> dict[str, dict[str, Any]]:
     """Import history for every station of one entry; store results on the coordinator."""
-    results = {}
+    results: dict[str, dict[str, Any]] = {}
     for uid, st in coordinator.data.stations.items():
         ref = st.station.get("physicalReference") or uid[:8]
         name = (st.station.get("stationPreferences") or {}).get("nickname") or f"FLO {ref}"
@@ -58,11 +62,11 @@ async def _async_import_all(hass: HomeAssistant, coordinator: FloCoordinator) ->
     return results
 
 
-async def async_setup(hass: HomeAssistant, config) -> bool:
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the flo_ev.import_history action."""
 
     async def _handle(call: ServiceCall) -> ServiceResponse:
-        out = {}
+        out: dict[str, dict[str, Any]] = {}
         for entry in hass.config_entries.async_loaded_entries(DOMAIN):
             try:
                 out.update(await _async_import_all(hass, entry.runtime_data))
@@ -117,7 +121,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async def _background_import(_now=None) -> None:
+    async def _background_import(_now: datetime | None = None) -> None:
         try:
             await _async_import_all(hass, coordinator)
         except FloError as err:

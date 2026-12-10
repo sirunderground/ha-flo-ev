@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+- Fully typed: `mypy --strict` passes, and it's checked in CI (Platinum quality scale).
+- Compatible with Home Assistant's new schema library (`probatio`), with a fallback for older versions.
+- No behavior changes.
+
 ## 0.4.0
 - Test suite with 100% coverage, run in CI.
 - Repair issue when a charger has been offline for 3 hours.

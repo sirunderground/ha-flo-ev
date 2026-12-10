@@ -4,6 +4,8 @@ Unofficial Home Assistant integration for **FLO home EV chargers** (tested with 
 
 It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). No MQTT broker or extra container is needed.
 
+**Quality:** meets every rule of Home Assistant's [integration quality scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/) up to **Platinum** (self-assessed: see `custom_components/flo_ev/quality_scale.yaml`), with 100% test coverage and strict typing.
+
 > ⚠️ Not affiliated with FLO / AddEnergie. FLO's API is undocumented and may change without notice.
 
 ## Features

@@ -49,7 +49,7 @@ class FloData:
 
 def station_uid(station: dict[str, Any]) -> str:
     """Stable id of a station."""
-    return station.get("chargingStationUid") or station.get("chargingStationId")
+    return str(station.get("chargingStationUid") or station.get("chargingStationId") or "")
 
 
 def _session_station_id(session: dict[str, Any]) -> str | None:
@@ -148,7 +148,7 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         """Refresh now and again a bit later (the charger needs a few seconds to react)."""
 
         @callback
-        def _refresh(_now=None) -> None:
+        def _refresh(_now: datetime | None = None) -> None:
             self.hass.async_create_task(self.async_request_refresh())
 
         # A new command supersedes the follow-up refreshes of the previous one.

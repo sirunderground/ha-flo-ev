@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
+from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities, flo_error
 from .helpers import MIN_AMPS, max_amps, schedule_limit, schedule_with_limit
 
@@ -36,7 +37,7 @@ class FloCurrentLimit(FloEntity, NumberEntity):
     _attr_native_step = 1
     _attr_mode = NumberMode.SLIDER
 
-    def __init__(self, coordinator, uid: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
         super().__init__(coordinator, uid, "current_limit")
 
     @property

@@ -22,10 +22,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from . import FloConfigEntry
-from .coordinator import FloStationData
+from .coordinator import FloCoordinator, FloStationData
 from .entity import FloEntity, async_setup_station_entities
 
 # Read-only: all data comes from the coordinator.
@@ -80,7 +81,7 @@ def _ts(value: Any) -> datetime | None:
 
 @dataclass(frozen=True, kw_only=True)
 class FloSensorDescription(SensorEntityDescription):
-    value_fn: Callable[[FloStationData], Any]
+    value_fn: Callable[[FloStationData], StateType | datetime]
 
 
 SENSORS: tuple[FloSensorDescription, ...] = (
@@ -160,12 +161,12 @@ async def async_setup_entry(
 class FloSensor(FloEntity, SensorEntity):
     entity_description: FloSensorDescription
 
-    def __init__(self, coordinator, uid: str, desc: FloSensorDescription) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str, desc: FloSensorDescription) -> None:
         super().__init__(coordinator, uid, desc.key)
         self.entity_description = desc
 
     @property
-    def native_value(self):
+    def native_value(self) -> StateType | datetime:
         return self.entity_description.value_fn(self.data)
 
 
@@ -184,7 +185,7 @@ class FloHistorySensor(FloEntity, SensorEntity):
 
     _attr_state_class = SensorStateClass.TOTAL
 
-    def __init__(self, coordinator, uid: str, key: str, block: str, field: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str, key: str, block: str, field: str) -> None:
         super().__init__(coordinator, uid, key)
         self._block = block
         self._field = field

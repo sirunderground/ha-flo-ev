@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
+from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities
 
 # Send one command to FLO at a time.
@@ -25,7 +26,7 @@ async def async_setup_entry(
 class FloChargeNowButton(FloEntity, ButtonEntity):
     """Bypass the charging schedule for the current session ("charge now")."""
 
-    def __init__(self, coordinator, uid: str) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
         super().__init__(coordinator, uid, "charge_now")
 
     async def async_press(self) -> None:

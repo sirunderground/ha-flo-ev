@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
 from .coordinator import FloStationData
+from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities
 
 # Read-only: all data comes from the coordinator.
@@ -65,7 +66,7 @@ async def async_setup_entry(
 class FloBinarySensor(FloEntity, BinarySensorEntity):
     entity_description: FloBinaryDescription
 
-    def __init__(self, coordinator, uid: str, desc: FloBinaryDescription) -> None:
+    def __init__(self, coordinator: FloCoordinator, uid: str, desc: FloBinaryDescription) -> None:
         super().__init__(coordinator, uid, desc.key)
         self.entity_description = desc
 

@@ -15,7 +15,13 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from homeassistant.components.recorder.models import StatisticData
+    from homeassistant.core import HomeAssistant
+
+    from .api import FloApi
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,7 +80,9 @@ def statistic_ids(ref: str) -> tuple[str, str]:
     return f"flo_ev:{slug}_energy", f"flo_ev:{slug}_cost"
 
 
-async def async_import_history(hass, api, uid: str, ref: str, name: str) -> dict[str, Any]:
+async def async_import_history(
+    hass: HomeAssistant, api: FloApi, uid: str, ref: str, name: str
+) -> dict[str, Any]:
     """Fetch the station's history and write it as external statistics."""
     # Imported here so the pure helpers above stay testable without Home Assistant.
     from homeassistant.components.recorder.models import StatisticMeanType
@@ -97,7 +105,7 @@ async def async_import_history(hass, api, uid: str, ref: str, name: str) -> dict
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
             },
-            cumulative_rows(energy),
+            cast("list[StatisticData]", cumulative_rows(energy)),
         )
     if cost and currency:
         async_add_external_statistics(
@@ -111,7 +119,7 @@ async def async_import_history(hass, api, uid: str, ref: str, name: str) -> dict
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
             },
-            cumulative_rows(cost),
+            cast("list[StatisticData]", cumulative_rows(cost)),
         )
 
     starts = [d for d in (_parse(s.get("startDate")) for s in sessions) if d]
