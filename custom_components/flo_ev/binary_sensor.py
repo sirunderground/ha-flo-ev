@@ -15,9 +15,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
-from .coordinator import FloStationData
-from .coordinator import FloCoordinator
+from .coordinator import FloCoordinator, FloStationData
 from .entity import FloEntity, async_setup_station_entities
+from .helpers import PLUGGED_IN_STATUSES
 
 # Read-only: all data comes from the coordinator.
 PARALLEL_UPDATES = 0
@@ -43,7 +43,7 @@ BINARY_SENSORS: tuple[FloBinaryDescription, ...] = (
     FloBinaryDescription(
         key="vehicle_connected",
         device_class=BinarySensorDeviceClass.PLUG,
-        value_fn=lambda d: d.active or _evse_status(d) in ("Charging", "Occupied", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing"),
+        value_fn=lambda d: d.active or _evse_status(d) in PLUGGED_IN_STATUSES,
     ),
     FloBinaryDescription(
         key="charging",

@@ -33,7 +33,7 @@ It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). N
 | Charge now | button | Ignores the schedule for the current session (same as "charge now" in the app) |
 | Access | lock | Locked = restricted access (only your account can charge) |
 
-They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). The lock, schedule and current limit are confirmed on an X3; start/stop and "Charge now" aren't confirmed yet. After each command, the state refreshes right away and again after 10 and 30 seconds. If FLO refuses a command, the error appears in the Home Assistant UI.
+They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). The lock, schedule, current limit and start/stop are confirmed on an X3; "Charge now" isn't confirmed yet. After each command, the state refreshes right away and again after 10 and 30 seconds. If FLO refuses a command, the error appears in the Home Assistant UI.
 
 Data is refreshed every 60 seconds, and every 20 seconds while a vehicle is plugged in or charging.
 

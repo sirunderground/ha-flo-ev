@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+- Fix: **Vehicle connected** now turns on when the car is plugged in but not charging (the X3 reports `PluggedIn`). Polling also speeds up to 20 s in that state.
+- Start and stop charging confirmed on a live session (FLO Home X3).
+
 ## 0.4.1
 - Fully typed: `mypy --strict` passes, and it's checked in CI (Platinum quality scale).
 - Compatible with Home Assistant's new schema library (`probatio`), with a fallback for older versions.

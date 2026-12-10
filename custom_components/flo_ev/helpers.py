@@ -10,6 +10,12 @@ from .coordinator import FloStationData
 
 MIN_AMPS = 6
 
+# EVSE statuses meaning a vehicle is plugged in. "PluggedIn" is what an X3 reports
+# when a car is connected but not charging.
+PLUGGED_IN_STATUSES = frozenset(
+    {"PluggedIn", "Charging", "Occupied", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing"}
+)
+
 
 def evse_status(d: FloStationData) -> str | None:
     return (d.station.get("evse") or {}).get("status")

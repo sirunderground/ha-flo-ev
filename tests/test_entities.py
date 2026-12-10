@@ -218,3 +218,21 @@ async def test_schedule_without_charging_period(hass: HomeAssistant, mock_api, s
     with pytest.raises(HomeAssistantError) as err:
         await _call(hass, "number", "set_value", f"number.{P}_current_limit", value=10)
     assert err.value.translation_key == "no_charging_period"
+
+
+async def test_plugged_in_not_charging(hass: HomeAssistant, mock_api, station, config_entry) -> None:
+    """X3 reports "PluggedIn" when a car is connected but not charging (seen live)."""
+    station["evse"]["status"] = "PluggedIn"
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, f"binary_sensor.{P}_vehicle_connected") == STATE_ON
+    assert state(hass, f"binary_sensor.{P}_charging") == STATE_OFF
+    assert state(hass, f"switch.{P}_charging_session") == STATE_OFF
+    assert state(hass, f"sensor.{P}_status") == "PluggedIn"
+    assert setup_coordinator_interval(config_entry) == "fast"
+
+
+def setup_coordinator_interval(entry) -> str:
+    from custom_components.flo_ev.const import FAST_UPDATE_INTERVAL
+
+    return "fast" if entry.runtime_data.update_interval == FAST_UPDATE_INTERVAL else "normal"

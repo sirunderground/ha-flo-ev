@@ -40,6 +40,16 @@ Restriction values: `NoRestriction`, `PowerRestrictionSchedule`, `DemandResponse
 |---|---|
 | `PUT configuration` (restricted access) | ✅ Confirmed |
 | `PUT schedule` (enable/disable, powerOutput) | ✅ Confirmed |
-| Session start / stop / opt-out of restrictions | Not confirmed on a live session yet |
+| Session start / stop | ✅ Confirmed (charging starts or stops about 30 s after the command) |
+| Opt-out of restrictions ("charge now") | Not confirmed yet |
 
 `PUT configuration` is always sent with all three keys. Partial bodies haven't been tested.
+
+## EVSE statuses seen on an X3
+| `evse.status` | Meaning |
+|---|---|
+| `Available` | Nothing plugged in |
+| `PluggedIn` | Car connected, not charging |
+| `Charging` | Charging |
+
+Session fields confirmed during a live charge: `sessionState` (`Charging`), `amperage`, `voltage`, `energyTransferredWh`.
