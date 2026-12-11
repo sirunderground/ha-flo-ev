@@ -39,9 +39,9 @@ Restriction values: `NoRestriction`, `PowerRestrictionSchedule`, `DemandResponse
 | Command | Status |
 |---|---|
 | `PUT configuration` (restricted access) | ✅ Confirmed |
-| `PUT schedule` (enable/disable, powerOutput) | ✅ Confirmed |
+| `PUT schedule` (enable/disable, powerOutput) | ✅ Confirmed (turning it on pauses a charge in a 0 A period within about 10 s) |
 | Session start / stop | ✅ Confirmed (charging starts or stops about 30 s after the command) |
-| Opt-out of restrictions ("charge now") | Not confirmed yet |
+| Opt-out of restrictions ("charge now") | ✅ Confirmed (overrides a paused schedule period within about 30 s) |
 
 `PUT configuration` is always sent with all three keys. Partial bodies haven't been tested.
 

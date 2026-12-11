@@ -24,7 +24,7 @@ It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). N
 | Online / Vehicle connected / Charging | binary_sensor | |
 | Energy / Cost – last 31 days, last 12 months | sensor | From FLO's charging history summary |
 
-### Controls (experimental)
+### Controls
 | Entity | Type | What it does |
 |---|---|---|
 | Charging session | switch | **On** starts a charging session, **Off** stops it. A vehicle must be plugged in. |
@@ -33,7 +33,7 @@ It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). N
 | Charge now | button | Ignores the schedule for the current session (same as "charge now" in the app) |
 | Access | lock | Locked = restricted access (only your account can charge) |
 
-They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). The lock, schedule, current limit and start/stop are confirmed on an X3; "Charge now" isn't confirmed yet. After each command, the state refreshes right away and again after 10 and 30 seconds. If FLO refuses a command, the error appears in the Home Assistant UI.
+They use FLO's cloud API (see [docs/API_NOTES.md](docs/API_NOTES.md)). Every control is confirmed on a FLO Home X3. After each command, the state refreshes right away and again after 10 and 30 seconds. If FLO refuses a command, the error appears in the Home Assistant UI.
 
 Data is refreshed every 60 seconds, and every 20 seconds while a vehicle is plugged in or charging.
 
@@ -127,7 +127,7 @@ Past charging sessions (energy and cost) are imported into Home Assistant's long
 ## Requirements and limitations
 - A FLO account with a FLO **home** charger on FLO's newer platform. Tested on the **FLO Home X3** (firmware 3.2.4). Older X5 units on the "legacy" API aren't supported yet.
 - **Cloud only.** The charger has no local API, so the integration needs internet access and FLO's servers. If FLO is unreachable, entities become unavailable and come back on their own.
-- **Unofficial API.** FLO doesn't document it and can change it at any time. Start/stop and "Charge now" haven't been confirmed on every model yet.
+- **Unofficial API.** FLO doesn't document it and can change it at any time. The controls are confirmed on an X3, not yet on other models.
 - Region: FLO operates in Canada and the US.
 
 ## Installation
