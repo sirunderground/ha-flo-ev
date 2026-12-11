@@ -115,6 +115,7 @@ Past charging sessions (energy and cost) are imported into Home Assistant's long
 - The import runs at startup and every 6 hours.
 - Run it on demand with the `flo_ev.import_history` action.
 - Each import recalculates everything, so running it again never double-counts.
+- FLO only reports when a session starts and ends, not when charging actually happened. Each session's energy is placed at your charger's charging power (about 9.2 kW for 40 A) from the start of the session. Hourly values are therefore a close estimate; daily and monthly totals are exact.
 
 ## Supported devices
 | Device | Status |

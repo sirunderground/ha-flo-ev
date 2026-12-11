@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+- Charging history now follows the real charging hours. Each session's energy is placed at the charger's charging power (about 9.2 kW for a 40 A unit) from the start of the session, instead of being spread evenly until the car is unplugged. Daily and monthly totals don't change.
+- The history statistics are rewritten cleanly on each import, so no leftover rows remain.
+
 ## 0.4.2
 - Fix: **Vehicle connected** now turns on when the car is plugged in but not charging (the X3 reports `PluggedIn`). Polling also speeds up to 20 s in that state.
 - All controls confirmed on a live session (FLO Home X3): start/stop, Charge now, schedule, current limit, lock.

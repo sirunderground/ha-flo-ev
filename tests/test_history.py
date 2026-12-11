@@ -93,3 +93,39 @@ def test_session_station_id_variants() -> None:
 def test_timestamp_parsing() -> None:
     assert _ts("2026-12-08T14:03:33.255+00:00").year == 2026
     assert _ts(None) is None
+
+
+def test_buckets_at_charging_power() -> None:
+    """Energy is placed at the charger's power from the start, not spread to unplug."""
+    sessions = [
+        # Plugged 10:00 -> 20:00, but 18.48 kWh at 9.24 kW is only 2 hours of charging.
+        {"startDate": "2026-01-01T10:00:00Z", "endDate": "2026-01-01T20:00:00Z", "energyTransferredWh": 18480, "energyCost": 2.0, "currency": "CAD"},
+    ]
+    energy, cost, _ = history.hourly_buckets(sessions, power_kw=9.24)
+    assert energy == {
+        datetime(2026, 1, 1, 10, tzinfo=UTC): pytest.approx(9.24),
+        datetime(2026, 1, 1, 11, tzinfo=UTC): pytest.approx(9.24),
+    }
+    assert sum(cost.values()) == pytest.approx(2.0)
+
+
+def test_buckets_power_too_low_falls_back_to_even() -> None:
+    """If the energy can't fit at that power before unplugging, spread it over the session."""
+    sessions = [{"startDate": "2026-01-01T10:00:00Z", "endDate": "2026-01-01T11:00:00Z", "energyTransferredWh": 20000}]
+    energy, _, _ = history.hourly_buckets(sessions, power_kw=9.24)
+    assert energy == {datetime(2026, 1, 1, 10, tzinfo=UTC): pytest.approx(20.0)}
+
+
+async def test_import_clears_old_rows_first(hass: HomeAssistant) -> None:
+    api = MagicMock()
+    sessions = [{"startDate": "2026-01-01T10:00:00Z", "endDate": "2026-01-01T20:00:00Z", "energyTransferredWh": 9240, "energyCost": 1.0, "currency": "CAD"}]
+    api.async_get_session_history = AsyncMock(return_value=(sessions, {}))
+    recorder = MagicMock()
+    with (
+        patch("homeassistant.components.recorder.get_instance", return_value=recorder),
+        patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add,
+    ):
+        result = await history.async_import_history(hass, api, "uid", "REF", "FLO REF", power_kw=9.24)
+    recorder.async_clear_statistics.assert_called_once_with(["flo_ev:ref_energy", "flo_ev:ref_cost"])
+    assert add.call_count == 2
+    assert result["hours"] == 1  # one hour of charging at 9.24 kW, not 10 spread-out hours

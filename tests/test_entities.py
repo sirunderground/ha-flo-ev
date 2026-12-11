@@ -236,3 +236,10 @@ def setup_coordinator_interval(entry) -> str:
     from custom_components.flo_ev.const import FAST_UPDATE_INTERVAL
 
     return "fast" if entry.runtime_data.update_interval == FAST_UPDATE_INTERVAL else "normal"
+
+
+def test_charging_power_estimate(station) -> None:
+    from custom_components.flo_ev.coordinator import FloStationData
+    from custom_components.flo_ev.helpers import charging_power_kw
+
+    assert charging_power_kw(FloStationData(station=station)) == pytest.approx(9.24)

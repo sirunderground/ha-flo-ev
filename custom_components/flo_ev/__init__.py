@@ -28,6 +28,7 @@ from homeassistant.helpers.typing import ConfigType
 from .api import FloApi, FloError
 from .const import CONF_REFRESH_TOKEN, DOMAIN
 from .coordinator import FloCoordinator
+from .helpers import charging_power_kw
 from .history import async_import_history
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -56,7 +57,9 @@ async def _async_import_all(
     for uid, st in coordinator.data.stations.items():
         ref = st.station.get("physicalReference") or uid[:8]
         name = (st.station.get("stationPreferences") or {}).get("nickname") or f"FLO {ref}"
-        results[ref] = await async_import_history(hass, coordinator.api, uid, ref, name)
+        results[ref] = await async_import_history(
+            hass, coordinator.api, uid, ref, name, power_kw=charging_power_kw(st)
+        )
         coordinator.history[uid] = results[ref]
     coordinator.async_update_listeners()
     return results

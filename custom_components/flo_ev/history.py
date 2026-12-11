@@ -42,8 +42,16 @@ def _parse(value: Any) -> datetime | None:
 
 def hourly_buckets(
     sessions: list[dict[str, Any]],
+    power_kw: float | None = None,
 ) -> tuple[dict[datetime, float], dict[datetime, float], str | None]:
-    """Return ({hour: kWh}, {hour: cost}, currency) for finished sessions."""
+    """Return ({hour: kWh}, {hour: cost}, currency) for finished sessions.
+
+    FLO only gives a session's start, end (unplug) and energy. With `power_kw`
+    (the charger's real charging power), the energy is placed from the start of
+    the session at that power until it's delivered, which matches how a car
+    charges. Without it, or when the energy can't fit at that power before the
+    end, it's spread evenly over the whole session.
+    """
     energy: dict[datetime, float] = defaultdict(float)
     cost: dict[datetime, float] = defaultdict(float)
     currency = None
@@ -54,6 +62,10 @@ def hourly_buckets(
             continue
         price = s.get("energyCost")
         currency = currency or s.get("currency")
+        if power_kw and power_kw > 0:
+            charge_end = start + timedelta(hours=kwh / power_kw)
+            if charge_end < end:
+                end = charge_end
         total = (end - start).total_seconds()
         hour = start.replace(minute=0, second=0, microsecond=0)
         while hour < end:
@@ -81,17 +93,29 @@ def statistic_ids(ref: str) -> tuple[str, str]:
 
 
 async def async_import_history(
-    hass: HomeAssistant, api: FloApi, uid: str, ref: str, name: str
+    hass: HomeAssistant,
+    api: FloApi,
+    uid: str,
+    ref: str,
+    name: str,
+    power_kw: float | None = None,
 ) -> dict[str, Any]:
-    """Fetch the station's history and write it as external statistics."""
+    """Fetch the station's history and write it as external statistics.
+
+    The two statistics are cleared first, so hours that no longer have energy
+    (for example after a change in how sessions are spread) don't keep old rows.
+    """
     # Imported here so the pure helpers above stay testable without Home Assistant.
+    from homeassistant.components.recorder import get_instance
     from homeassistant.components.recorder.models import StatisticMeanType
     from homeassistant.components.recorder.statistics import async_add_external_statistics
     from homeassistant.const import UnitOfEnergy
 
     sessions, summary = await api.async_get_session_history(uid)
-    energy, cost, currency = hourly_buckets(sessions)
+    energy, cost, currency = hourly_buckets(sessions, power_kw)
     energy_id, cost_id = statistic_ids(ref)
+    if energy:
+        get_instance(hass).async_clear_statistics([energy_id, cost_id])
 
     if energy:
         async_add_external_statistics(

@@ -33,6 +33,15 @@ def max_amps(d: FloStationData) -> int:
         return int(d.station.get("maxOutput") or 40)
 
 
+# Measured on a FLO Home X3 at 40 A: the car draws 39 A at about 237 V (9.2 kW).
+_EFFECTIVE_KW_PER_AMP = 0.975 * 237 / 1000
+
+
+def charging_power_kw(d: FloStationData) -> float:
+    """Typical real charging power for this charger (max amps at measured efficiency)."""
+    return round(max_amps(d) * _EFFECTIVE_KW_PER_AMP, 2)
+
+
 def is_charging(d: FloStationData) -> bool:
     return evse_status(d) == "Charging" or (
         d.active and (d.session or {}).get("sessionState") == "Charging"
