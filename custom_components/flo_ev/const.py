@@ -19,3 +19,10 @@ EVENT_SESSION_ENDED = "flo_ev_session_ended"
 
 # Raise a repair issue when a charger stays offline this long.
 OFFLINE_ISSUE_AFTER = timedelta(hours=3)
+
+# While charging, write the live session into the history statistics this often
+# (and at every hour change).
+LIVE_WRITE_INTERVAL = timedelta(minutes=5)
+
+# After a session ends, import the history after these delays (seconds).
+SESSION_END_IMPORT_DELAYS = (60, 600)

@@ -112,7 +112,8 @@ Replace `flo_abc1234` with your charger's entity IDs.
 ### Charging history
 Past charging sessions (energy and cost) are imported into Home Assistant's long-term statistics as `flo_ev:<reference>_energy` (kWh) and `flo_ev:<reference>_cost`. You can add them to **Energy → Individual devices** to see your history from before the integration was installed.
 
-- The import runs at startup and every 6 hours.
+- The import runs at startup, every 6 hours, and 1 and 10 minutes after each charging session ends.
+- **While the car charges**, the current session is added to these statistics every 5 minutes, so the Energy dashboard updates live (cost uses FLO's live estimate).
 - Run it on demand with the `flo_ev.import_history` action.
 - Each import recalculates everything, so running it again never double-counts.
 - FLO only reports when a session starts and ends, not when charging actually happened. Each session's energy is placed at your charger's charging power (about 9.2 kW for 40 A) from the start of the session. Hourly values are therefore a close estimate; daily and monthly totals are exact.
@@ -159,7 +160,7 @@ Chargers added to your FLO account later appear on their own. Chargers removed f
 ## How data is updated
 - The FLO cloud is polled every **60 seconds**, or every **20 seconds** while a vehicle is plugged in or charging.
 - After a control is used, the state refreshes right away, then again after 10 and 30 seconds.
-- Charging history is imported every 6 hours.
+- Charging history is imported every 6 hours and right after each session ends. While charging, the Energy dashboard statistics are updated every 5 minutes.
 
 ## Troubleshooting
 | Symptom | What to do |

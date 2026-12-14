@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+- **Energy dashboard updates live:** while the car charges, the current session is written into the history statistics every 5 minutes (and at each hour change), with FLO's live cost estimate. Before, a session only appeared after it ended and the next 6-hour import ran.
+- The history is imported 1 and 10 minutes after each session ends.
+
 ## 0.4.3
 - Charging history now follows the real charging hours. Each session's energy is placed at the charger's charging power (about 9.2 kW for a 40 A unit) from the start of the session, instead of being spread evenly until the car is unplugged. Daily and monthly totals don't change.
 - The history statistics are rewritten cleanly on each import, so no leftover rows remain.

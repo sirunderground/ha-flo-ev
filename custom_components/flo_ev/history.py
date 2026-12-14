@@ -92,6 +92,58 @@ def statistic_ids(ref: str) -> tuple[str, str]:
     return f"flo_ev:{slug}_energy", f"flo_ev:{slug}_cost"
 
 
+def _write_statistics(
+    hass: HomeAssistant,
+    ref: str,
+    name: str,
+    energy: dict[datetime, float],
+    cost: dict[datetime, float],
+    currency: str | None,
+    from_hour: datetime | None = None,
+) -> None:
+    """Write cumulative hourly rows; with `from_hour`, only rows from that hour on."""
+    from homeassistant.components.recorder.models import StatisticMeanType
+    from homeassistant.components.recorder.statistics import async_add_external_statistics
+    from homeassistant.const import UnitOfEnergy
+
+    energy_id, cost_id = statistic_ids(ref)
+
+    def rows(buckets: dict[datetime, float]) -> list[StatisticData]:
+        out = cumulative_rows(buckets)
+        if from_hour is not None:
+            out = [r for r in out if r["start"] >= from_hour]
+        return cast("list[StatisticData]", out)
+
+    if energy:
+        async_add_external_statistics(
+            hass,
+            {
+                "source": "flo_ev",
+                "statistic_id": energy_id,
+                "name": f"{name} energy (history)",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+                "unit_class": "energy",
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            },
+            rows(energy),
+        )
+    if cost and currency:
+        async_add_external_statistics(
+            hass,
+            {
+                "source": "flo_ev",
+                "statistic_id": cost_id,
+                "name": f"{name} cost (history)",
+                "unit_of_measurement": currency,
+                "unit_class": None,
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+            },
+            rows(cost),
+        )
+
+
 async def async_import_history(
     hass: HomeAssistant,
     api: FloApi,
@@ -107,44 +159,13 @@ async def async_import_history(
     """
     # Imported here so the pure helpers above stay testable without Home Assistant.
     from homeassistant.components.recorder import get_instance
-    from homeassistant.components.recorder.models import StatisticMeanType
-    from homeassistant.components.recorder.statistics import async_add_external_statistics
-    from homeassistant.const import UnitOfEnergy
 
     sessions, summary = await api.async_get_session_history(uid)
     energy, cost, currency = hourly_buckets(sessions, power_kw)
     energy_id, cost_id = statistic_ids(ref)
     if energy:
         get_instance(hass).async_clear_statistics([energy_id, cost_id])
-
-    if energy:
-        async_add_external_statistics(
-            hass,
-            {
-                "source": "flo_ev",
-                "statistic_id": energy_id,
-                "name": f"{name} energy (history)",
-                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-                "unit_class": "energy",
-                "has_sum": True,
-                "mean_type": StatisticMeanType.NONE,
-            },
-            cast("list[StatisticData]", cumulative_rows(energy)),
-        )
-    if cost and currency:
-        async_add_external_statistics(
-            hass,
-            {
-                "source": "flo_ev",
-                "statistic_id": cost_id,
-                "name": f"{name} cost (history)",
-                "unit_of_measurement": currency,
-                "unit_class": None,
-                "has_sum": True,
-                "mean_type": StatisticMeanType.NONE,
-            },
-            cast("list[StatisticData]", cumulative_rows(cost)),
-        )
+    _write_statistics(hass, ref, name, energy, cost, currency)
 
     starts = [d for d in (_parse(s.get("startDate")) for s in sessions) if d]
     result = {
@@ -158,6 +179,54 @@ async def async_import_history(
         "energy_statistic": energy_id,
         "cost_statistic": cost_id if cost and currency else None,
         "summary": summary,
+        "raw_sessions": sessions,
     }
-    _LOGGER.info("FLO history imported for %s: %s", ref, {k: v for k, v in result.items() if k != "summary"})
+    _LOGGER.info(
+        "FLO history imported for %s: %s",
+        ref,
+        {k: v for k, v in result.items() if k not in ("summary", "raw_sessions")},
+    )
     return result
+
+
+def live_session_as_finished(session: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """Turn the in-progress session into a history-like record that ends `now`."""
+    start = _parse(session.get("startDate"))
+    wh = session.get("energyTransferredWh")
+    if start is None or not isinstance(wh, (int, float)) or wh <= 0 or now <= start:
+        return None
+    cost = session.get("cost") or {}
+    return {
+        "startDate": start.isoformat(),
+        "endDate": now.isoformat(),
+        "energyTransferredWh": wh,
+        "energyCost": cost.get("estimatedCost"),
+        "currency": cost.get("currency"),
+    }
+
+
+def write_live_session(
+    hass: HomeAssistant,
+    ref: str,
+    name: str,
+    finished_sessions: list[dict[str, Any]],
+    session: dict[str, Any],
+    now: datetime,
+    power_kw: float | None = None,
+) -> int:
+    """Add the in-progress session to the history statistics; return hours written.
+
+    Past rows don't change, so only the hours from the session's start on are
+    rewritten, with cumulative sums that continue from the finished sessions.
+    """
+    live = live_session_as_finished(session, now)
+    if live is None:
+        return 0
+    start = _parse(live["startDate"])
+    assert start is not None
+    # Don't count the session twice if FLO's history already has it.
+    finished = [s for s in finished_sessions if _parse(s.get("startDate")) != start]
+    energy, cost, currency = hourly_buckets([*finished, live], power_kw)
+    from_hour = start.replace(minute=0, second=0, microsecond=0)
+    _write_statistics(hass, ref, name, energy, cost, currency, from_hour)
+    return sum(1 for hour in energy if hour >= from_hour)

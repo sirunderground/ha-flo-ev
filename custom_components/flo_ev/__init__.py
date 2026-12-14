@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any
@@ -10,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers import config_validation as cv
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import (
+    Event,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
@@ -22,14 +24,21 @@ from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .api import FloApi, FloError
-from .const import CONF_REFRESH_TOKEN, DOMAIN
-from .coordinator import FloCoordinator
+from .const import (
+    CONF_REFRESH_TOKEN,
+    DOMAIN,
+    EVENT_SESSION_ENDED,
+    LIVE_WRITE_INTERVAL,
+    SESSION_END_IMPORT_DELAYS,
+)
+from .coordinator import FloCoordinator, FloStationData
 from .helpers import charging_power_kw
-from .history import async_import_history
+from .history import async_import_history, write_live_session
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -49,14 +58,19 @@ HISTORY_INTERVAL = timedelta(hours=6)
 SERVICE_IMPORT_HISTORY = "import_history"
 
 
+def _ref_and_name(uid: str, st: FloStationData) -> tuple[str, str]:
+    ref = st.station.get("physicalReference") or uid[:8]
+    name = (st.station.get("stationPreferences") or {}).get("nickname") or f"FLO {ref}"
+    return ref, name
+
+
 async def _async_import_all(
     hass: HomeAssistant, coordinator: FloCoordinator
 ) -> dict[str, dict[str, Any]]:
     """Import history for every station of one entry; store results on the coordinator."""
     results: dict[str, dict[str, Any]] = {}
     for uid, st in coordinator.data.stations.items():
-        ref = st.station.get("physicalReference") or uid[:8]
-        name = (st.station.get("stationPreferences") or {}).get("nickname") or f"FLO {ref}"
+        ref, name = _ref_and_name(uid, st)
         results[ref] = await async_import_history(
             hass, coordinator.api, uid, ref, name, power_kw=charging_power_kw(st)
         )
@@ -79,7 +93,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     translation_key="history_import_failed",
                     translation_placeholders={"error": str(err)},
                 ) from err
-        return {ref: {k: v for k, v in r.items() if k != "summary"} for ref, r in out.items()}
+        return {
+            ref: {k: v for k, v in r.items() if k not in ("summary", "raw_sessions")}
+            for ref, r in out.items()
+        }
 
     hass.services.async_register(
         DOMAIN, SERVICE_IMPORT_HISTORY, _handle, supports_response=SupportsResponse.OPTIONAL
@@ -134,6 +151,64 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
     entry.async_on_unload(
         async_track_time_interval(hass, _background_import, HISTORY_INTERVAL)
     )
+
+    # Live: while a session is in progress, keep its hours in the history statistics.
+    last_live_write: dict[str, datetime] = {}
+
+    @callback
+    def _write_live_sessions() -> None:
+        now = dt_util.utcnow()
+        for uid, st in coordinator.data.stations.items():
+            history = coordinator.history.get(uid)
+            if not st.active or not st.session or history is None:
+                continue
+            previous = last_live_write.get(uid)
+            if (
+                previous is not None
+                and now - previous < LIVE_WRITE_INTERVAL
+                and previous.hour == now.hour
+            ):
+                continue
+            ref, name = _ref_and_name(uid, st)
+            write_live_session(
+                hass,
+                ref,
+                name,
+                history.get("raw_sessions") or [],
+                st.session,
+                now,
+                charging_power_kw(st),
+            )
+            last_live_write[uid] = now
+
+    entry.async_on_unload(coordinator.async_add_listener(_write_live_sessions))
+
+    # When a session ends, import the history soon instead of waiting up to 6 hours.
+    # FLO can take a few minutes to list the finished session, so try twice.
+    pending_imports: list[Callable[[], None]] = []
+
+    @callback
+    def _on_session_ended(event: Event[dict[str, Any]]) -> None:
+        if event.data.get("station_uid") not in coordinator.data.stations:
+            return
+
+        @callback
+        def _import(_now: datetime) -> None:
+            entry.async_create_background_task(
+                hass, _background_import(), "flo_ev history import after session"
+            )
+
+        for delay in SESSION_END_IMPORT_DELAYS:
+            pending_imports.append(async_call_later(hass, delay, _import))
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_SESSION_ENDED, _on_session_ended))
+
+    @callback
+    def _cancel_pending_imports() -> None:
+        while pending_imports:
+            pending_imports.pop()()
+
+    entry.async_on_unload(_cancel_pending_imports)
     return True
 
 

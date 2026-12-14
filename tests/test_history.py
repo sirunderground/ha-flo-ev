@@ -129,3 +129,59 @@ async def test_import_clears_old_rows_first(hass: HomeAssistant) -> None:
     recorder.async_clear_statistics.assert_called_once_with(["flo_ev:ref_energy", "flo_ev:ref_cost"])
     assert add.call_count == 2
     assert result["hours"] == 1  # one hour of charging at 9.24 kW, not 10 spread-out hours
+
+
+def test_live_session_as_finished() -> None:
+    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
+    live = history.live_session_as_finished(
+        {"startDate": "2026-12-13T18:38:50+00:00", "energyTransferredWh": 4000, "cost": {"estimatedCost": 0.45, "currency": "CAD"}},
+        now,
+    )
+    assert live == {
+        "startDate": "2026-12-13T18:38:50+00:00",
+        "endDate": "2026-12-13T20:00:00+00:00",
+        "energyTransferredWh": 4000,
+        "energyCost": 0.45,
+        "currency": "CAD",
+    }
+    for bad in (
+        {"energyTransferredWh": 4000},  # no start
+        {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": 0},  # nothing yet
+        {"startDate": "2026-12-13T21:00:00Z", "energyTransferredWh": 10},  # starts after now
+        {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": "x"},
+    ):
+        assert history.live_session_as_finished(bad, now) is None
+
+
+async def test_write_live_session(hass: HomeAssistant) -> None:
+    finished = [
+        {"startDate": "2026-12-10T10:00:00Z", "endDate": "2026-12-10T12:00:00Z", "energyTransferredWh": 10000, "energyCost": 1.0, "currency": "CAD"},
+    ]
+    live = {"startDate": "2026-12-13T18:30:00Z", "energyTransferredWh": 9240, "cost": {"estimatedCost": 1.0, "currency": "CAD"}}
+    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
+    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
+        hours = history.write_live_session(hass, "REF", "FLO REF", finished, live, now, power_kw=9.24)
+    assert hours == 2  # 18:30-19:00 and 19:00-19:30 at 9.24 kW
+    energy_rows = add.call_args_list[0].args[2]
+    assert [r["start"] for r in energy_rows] == [
+        datetime(2026, 12, 13, 18, tzinfo=UTC),
+        datetime(2026, 12, 13, 19, tzinfo=UTC),
+    ]
+    # Cumulative sums continue from the finished sessions (10 kWh).
+    assert energy_rows[0]["sum"] == pytest.approx(10 + 4.62)
+    assert energy_rows[1]["sum"] == pytest.approx(10 + 9.24)
+    cost_rows = add.call_args_list[1].args[2]
+    assert cost_rows[-1]["sum"] == pytest.approx(2.0)
+
+
+async def test_write_live_session_not_counted_twice(hass: HomeAssistant) -> None:
+    """If FLO's history already lists the session, it isn't added a second time."""
+    session = {"startDate": "2026-12-13T18:00:00Z", "endDate": "2026-12-13T19:00:00Z", "energyTransferredWh": 5000}
+    live = {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": 6000}
+    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
+    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
+        history.write_live_session(hass, "REF", "FLO REF", [session], live, now)
+    assert add.call_args_list[0].args[2][-1]["sum"] == pytest.approx(6.0)
+    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
+        assert history.write_live_session(hass, "REF", "FLO REF", [], {"energyTransferredWh": 1}, now) == 0
+    add.assert_not_called()

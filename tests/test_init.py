@@ -166,6 +166,7 @@ async def test_import_history_action(hass: HomeAssistant, mock_api, setup_integr
     assert response["TEST123"]["total_kwh"] == 15.0
     assert response["TEST123"]["total_cost"] == 1.8
     assert "summary" not in response["TEST123"]
+    assert "raw_sessions" not in response["TEST123"]
     assert add_stats.call_count == 2
     assert setup_integration.runtime_data.history[UID]["summary"]["last31Days"]["energyTransferredWh"] == 1000
 
@@ -195,3 +196,53 @@ async def test_diagnostics_redacted(hass: HomeAssistant, setup_integration) -> N
     assert "AP_FLO_TEST123" not in text
     assert "user@example.com" not in text
     assert diag["stations"][UID]["station"]["model"] == "FLO Home X3"
+
+
+async def test_live_session_written_while_charging(hass: HomeAssistant, mock_api, station, setup_integration, freezer) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.history[UID] = {"raw_sessions": HISTORY}
+    station["evse"]["status"] = "Charging"
+    mock_api.async_get_sessions.return_value = [charging_session(startDate="2026-12-13T18:00:00Z")]
+    with patch("custom_components.flo_ev.write_live_session") as write:
+        await _refresh(hass, setup_integration)
+        assert write.call_count == 1
+        args = write.call_args.args
+        assert args[1] == "TEST123" and args[3] == HISTORY and args[6] == pytest.approx(9.24)
+
+        await _refresh(hass, setup_integration)  # within 5 minutes: throttled
+        assert write.call_count == 1
+
+        freezer.tick(timedelta(minutes=6))
+        await _refresh(hass, setup_integration)
+        assert write.call_count == 2
+
+
+async def test_no_live_write_without_history_or_session(hass: HomeAssistant, mock_api, station, setup_integration) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.history.pop(UID, None)
+    mock_api.async_get_sessions.return_value = [charging_session()]
+    with patch("custom_components.flo_ev.write_live_session") as write:
+        await _refresh(hass, setup_integration)  # history not imported yet
+        coordinator.history[UID] = {"raw_sessions": []}
+        mock_api.async_get_sessions.return_value = []
+        await _refresh(hass, setup_integration)  # no active session
+    write.assert_not_called()
+
+
+async def test_import_after_session_end(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    await hass.async_block_till_done()
+    calls = mock_api.async_get_session_history.await_count
+    hass.bus.async_fire(EVENT_SESSION_ENDED, {"station_uid": "someone-else"})
+    hass.bus.async_fire(EVENT_SESSION_ENDED, {"station_uid": UID})
+    await hass.async_block_till_done()
+    for seconds in (61, 601):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+        await hass.async_block_till_done()
+    assert mock_api.async_get_session_history.await_count == calls + 2
+
+
+async def test_pending_imports_cancelled_on_unload(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    hass.bus.async_fire(EVENT_SESSION_ENDED, {"station_uid": UID})
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
