@@ -5,12 +5,14 @@ This module has no Home Assistant dependency so it can be tested standalone.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
 import secrets
 import time
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import aiohttp
 
@@ -29,6 +31,7 @@ SESSIONS_URL = f"{BASE_URL}/v3.1/user/sessions"
 
 TIMEOUT = aiohttp.ClientTimeout(total=30)
 TOKEN_MARGIN_SECS = 120
+RETRY_DELAYS: tuple[float, ...] = (1, 3)
 
 
 class FloError(Exception):
@@ -82,6 +85,8 @@ class FloApi:
         self._on_refresh_token = on_refresh_token
         self._access_token: str | None = None
         self._expires_at = 0.0
+        # Seconds to wait before each retry of a read after a network/DNS error.
+        self.retry_delays: tuple[float, ...] = RETRY_DELAYS
 
     @property
     def refresh_token(self) -> str | None:
@@ -165,6 +170,9 @@ class FloApi:
         )
 
     async def _token_request(self, data: dict[str, Any]) -> None:
+        await self._with_retries(lambda: self._token_request_once(data))
+
+    async def _token_request_once(self, data: dict[str, Any]) -> None:
         try:
             async with self._session.post(
                 IDP_TOKEN_URL, data=data, timeout=TIMEOUT
@@ -173,8 +181,8 @@ class FloApi:
                 if resp.status in (400, 401):
                     raise FloAuthError(f"Token request rejected: {body.get('error')}")
                 resp.raise_for_status()
-        except aiohttp.ClientError as err:
-            raise FloConnectionError(str(err)) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise FloConnectionError(str(err) or type(err).__name__) from err
 
         self._access_token = body["access_token"]
         self._expires_at = time.monotonic() + int(body.get("expires_in", 3600))
@@ -197,6 +205,22 @@ class FloApi:
 
     # ------------------------------------------------------------------- API
     async def _request(self, method: str, url: str, json: Any = None) -> Any:
+        """Send a request; GETs are retried on network errors (commands never are)."""
+        if method != "GET":
+            return await self._request_once(method, url, json)
+        return await self._with_retries(lambda: self._request_once(method, url, json))
+
+    async def _with_retries(self, call: Callable[[], Awaitable[Any]]) -> Any:
+        """Retry `call` after short delays when the network or DNS fails."""
+        for delay in self.retry_delays:
+            try:
+                return await call()
+            except FloConnectionError as err:
+                _LOGGER.debug("FLO unreachable (%s), retrying in %s s", err, delay)
+                await asyncio.sleep(delay)
+        return await call()
+
+    async def _request_once(self, method: str, url: str, json: Any = None) -> Any:
         await self._ensure_token()
         for attempt in (1, 2):
             try:
@@ -228,8 +252,8 @@ class FloApi:
                         return await resp.json(content_type=None)
                     except ValueError:
                         return body.decode(errors="replace")
-            except aiohttp.ClientError as err:
-                raise FloConnectionError(str(err)) from err
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise FloConnectionError(str(err) or type(err).__name__) from err
         raise FloError("unreachable")  # pragma: no cover
 
     async def _get(self, url: str) -> Any:

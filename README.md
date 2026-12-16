@@ -159,6 +159,7 @@ Chargers added to your FLO account later appear on their own. Chargers removed f
 
 ## How data is updated
 - The FLO cloud is polled every **60 seconds**, or every **20 seconds** while a vehicle is plugged in or charging.
+- Network or DNS errors are retried after 1 s and 3 s, and the last values are kept for up to 5 minutes before entities become unavailable.
 - After a control is used, the state refreshes right away, then again after 10 and 30 seconds.
 - Charging history is imported every 6 hours and right after each session ends. While charging, the Energy dashboard statistics are updated every 5 minutes.
 
@@ -168,7 +169,8 @@ Chargers added to your FLO account later appear on their own. Chargers removed f
 | "Invalid email or password" during setup | Log out and back in to the FLO app with your email and password to check them. If you sign in to the app with Google or Apple, use **Forgot password** in the app to create a FLO password. |
 | Voltage, Current offered or Session energy show *unknown* | That's normal while no session is active. They fill in during a charge. |
 | A control shows "FLO refused the command: …" | Note the message, then open an issue with your diagnostics file. |
-| Entities are *unavailable* | FLO's cloud is unreachable, or the charger is offline. Check the **Online** sensor and the FLO app. |
+| Entities are *unavailable* | FLO's cloud has been unreachable for more than 5 minutes (shorter blips keep the last values), or the charger is offline. Check the **Online** sensor and the FLO app. |
+| Log shows `Cannot connect to host emobility.flo.ca … [Network unreachable]` | Home Assistant's network can't reach FLO, often because FLO's server also has an IPv6 address and your network has no IPv6 internet. The integration retries and keeps the last values, so occasional lines are harmless; frequent ones point to a DNS or network problem on the Home Assistant side. |
 | A repair says the charger is offline | FLO hasn't reached the charger for 3 hours. Check its power and Wi-Fi. The repair clears itself once the charger is back online. |
 | *Current offered* or *Last update* is missing | These are disabled by default. Enable them on the device page. |
 

@@ -24,6 +24,7 @@ from .const import (
     EVENT_SESSION_STARTED,
     FAST_UPDATE_INTERVAL,
     OFFLINE_ISSUE_AFTER,
+    STALE_DATA_TOLERANCE,
     UPDATE_INTERVAL,
 )
 
@@ -73,6 +74,7 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         self.api = api
         self._in_session: dict[str, bool] = {}
         self._offline_since: dict[str, datetime] = {}
+        self._last_success: datetime | None = None
         self._pending_refreshes: list[Callable[[], None]] = []
         # Last history import result per station uid (set by history import).
         self.history: dict[str, dict[str, Any]] = {}
@@ -88,12 +90,16 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
                 translation_placeholders={"error": str(err)},
             ) from err
         except FloError as err:
+            if self._can_use_last_data():
+                _LOGGER.debug("FLO unreachable (%s); keeping the last data for now", err)
+                return self.data
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
 
+        self._last_success = dt_util.utcnow()
         data = FloData(raw_sessions=sessions)
         for station in stations:
             uid = station_uid(station)
@@ -165,6 +171,14 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
     def _cancel_pending_refreshes(self) -> None:
         while self._pending_refreshes:
             self._pending_refreshes.pop()()
+
+    def _can_use_last_data(self) -> bool:
+        """True while FLO has been unreachable for less than STALE_DATA_TOLERANCE."""
+        return (
+            self.data is not None
+            and self._last_success is not None
+            and dt_util.utcnow() - self._last_success < STALE_DATA_TOLERANCE
+        )
 
     def _update_offline_issues(self, data: FloData) -> None:
         """Raise a repair issue when a charger has been offline for a while; clear it when back."""

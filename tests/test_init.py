@@ -71,8 +71,13 @@ async def test_refresh_token_is_saved(hass: HomeAssistant, mock_api, setup_integ
     assert setup_integration.data[CONF_REFRESH_TOKEN] == "refresh-2"
 
 
-async def test_entities_unavailable_when_flo_unreachable(hass: HomeAssistant, mock_api, setup_integration) -> None:
+async def test_entities_unavailable_when_flo_unreachable(hass: HomeAssistant, mock_api, setup_integration, freezer) -> None:
+    # A short blip (DNS, network) keeps the last values.
     mock_api.async_get_home_stations.side_effect = FloConnectionError("down")
+    await _refresh(hass, setup_integration)
+    assert hass.states.get(f"sensor.{P}_status").state == "Available"
+    # After 5 minutes without contact, entities become unavailable.
+    freezer.tick(timedelta(minutes=6))
     await _refresh(hass, setup_integration)
     assert hass.states.get(f"sensor.{P}_status").state == STATE_UNAVAILABLE
     mock_api.async_get_home_stations.side_effect = None

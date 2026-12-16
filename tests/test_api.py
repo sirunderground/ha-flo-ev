@@ -48,6 +48,7 @@ async def client(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker):
     session = aioclient_mock.create_session(hass.loop)
     saved = MagicMock()
     api = FloApi(session, "user@example.com", "pw", refresh_token=None, on_refresh_token=saved, login_session=session)
+    api.retry_delays = (0, 0)
     api.saved = saved
     yield api
     await session.close()
@@ -225,3 +226,40 @@ async def test_session_history_pagination(client: FloApi, aioclient_mock: Aiohtt
 def test_error_hierarchy() -> None:
     assert issubclass(FloCommandError, FloError)
     assert issubclass(FloAuthError, FloError)
+
+
+
+async def test_get_is_retried_after_network_error(client: FloApi) -> None:
+    with (
+        patch.object(client, "_request_once", side_effect=[FloConnectionError("dns"), FloConnectionError("v6"), [{"id": 1}]]) as once,
+        patch("custom_components.flo_ev.api.asyncio.sleep") as sleep,
+    ):
+        assert await client.async_get_sessions() == [{"id": 1}]
+    assert once.await_count == 3
+    assert sleep.await_count == 2
+
+
+async def test_get_gives_up_after_retries(client: FloApi) -> None:
+    with patch.object(client, "_request_once", side_effect=FloConnectionError("down")) as once:
+        with pytest.raises(FloConnectionError):
+            await client.async_get_sessions()
+    assert once.await_count == 3  # first try + 2 retries
+
+
+async def test_commands_are_not_retried(client: FloApi) -> None:
+    """A command may have reached FLO even if the reply was lost: never send it twice."""
+    with patch.object(client, "_request_once", side_effect=FloConnectionError("down")) as once:
+        with pytest.raises(FloConnectionError):
+            await client.async_stop_session(UID)
+    assert once.await_count == 1
+
+
+async def test_timeout_is_a_connection_error(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    aioclient_mock.get(SESSIONS_URL, exc=TimeoutError())
+    with pytest.raises(FloConnectionError, match="TimeoutError"):
+        await client.async_get_sessions()
+    aioclient_mock.post(IDP_TOKEN_URL, exc=TimeoutError())
+    client._refresh_token = "r"
+    with pytest.raises(FloConnectionError):
+        await client._async_refresh()

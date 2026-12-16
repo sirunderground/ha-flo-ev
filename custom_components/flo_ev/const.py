@@ -26,3 +26,7 @@ LIVE_WRITE_INTERVAL = timedelta(minutes=5)
 
 # After a session ends, import the history after these delays (seconds).
 SESSION_END_IMPORT_DELAYS = (60, 600)
+
+# Keep showing the last values while FLO is briefly unreachable (DNS/network
+# blips); entities only become unavailable after this long without contact.
+STALE_DATA_TOLERANCE = timedelta(minutes=5)

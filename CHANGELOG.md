@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+- Fix: entities no longer flicker to *unavailable* on short network or DNS blips. Reads and token renewals are retried after 1 s and 3 s, and the last values are kept while FLO is unreachable for less than 5 minutes. Commands are never retried, so they can't be sent twice.
+- Timeouts are now handled as connection errors.
+
 ## 0.4.4
 - **Energy dashboard updates live:** while the car charges, the current session is written into the history statistics every 5 minutes (and at each hour change), with FLO's live cost estimate. Before, a session only appeared after it ended and the next 6-hour import ran.
 - The history is imported 1 and 10 minutes after each session ends.
