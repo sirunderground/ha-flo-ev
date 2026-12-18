@@ -21,6 +21,11 @@ TO_REDACT = {
     "email",
     "userId",
     "cardNumber",
+    # Charger identity: serial number, internal IDs and the nickname (may hold a name).
+    "physicalReference",
+    "chargingStationUid",
+    "chargingStationId",
+    "nickname",
 }
 
 
@@ -30,8 +35,9 @@ async def async_get_config_entry_diagnostics(
     data = entry.runtime_data.data
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
+        # A list, not a dict keyed by station UID: keys are never redacted.
         "stations": async_redact_data(
-            {uid: asdict(s) for uid, s in data.stations.items()}, TO_REDACT
+            [asdict(s) for s in data.stations.values()], TO_REDACT
         ),
         "raw_sessions": async_redact_data(data.raw_sessions[:5], TO_REDACT),
     }

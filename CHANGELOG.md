@@ -2,6 +2,12 @@
 
 ## 0.4.6
 - The FLO password is now a masked password field in the setup, re-authentication and reconfigure dialogs, so browsers hide it and password managers recognize it. The email field is an email field.
+- **Security hardening:**
+  - The `flo_ev.import_history` action is now admin-only, since it rewrites the Energy statistics.
+  - The password and login cookies are only sent to FLO's login server (`auth.pingone.ca`), even if a login reply names another address.
+  - The FLO token is only sent to `emobility.flo.ca`: a history page link to any other host is ignored.
+  - Error messages no longer include FLO's raw reply, which could contain account details; they show the HTTP status only.
+  - Diagnostics now also hide the charger's serial number, internal IDs and nickname.
 
 ## 0.4.5
 - Fix: entities no longer flicker to *unavailable* on short network or DNS blips. Reads and token renewals are retried after 1 s and 3 s, and the last values are kept while FLO is unreachable for less than 5 minutes. Commands are never retried, so they can't be sent twice.

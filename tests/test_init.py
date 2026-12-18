@@ -15,8 +15,8 @@ from pytest_homeassistant_custom_component.common import (
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
 
@@ -183,6 +183,18 @@ async def test_import_history_action_error(hass: HomeAssistant, mock_api, setup_
     assert err.value.translation_key == "history_import_failed"
 
 
+async def test_import_history_action_is_admin_only(
+    hass: HomeAssistant, mock_api, setup_integration, hass_read_only_user
+) -> None:
+    calls = mock_api.async_get_session_history.call_count  # setup's own import
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "import_history", {}, blocking=True, return_response=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    assert mock_api.async_get_session_history.call_count == calls
+
+
 async def test_background_import_runs_periodically(hass: HomeAssistant, mock_api, setup_integration, caplog) -> None:
     calls = mock_api.async_get_session_history.await_count
     assert calls >= 1  # imported at startup
@@ -200,7 +212,9 @@ async def test_diagnostics_redacted(hass: HomeAssistant, setup_integration) -> N
     assert "SECRET-CODE" not in text
     assert "AP_FLO_TEST123" not in text
     assert "user@example.com" not in text
-    assert diag["stations"][UID]["station"]["model"] == "FLO Home X3"
+    assert "TEST123" not in text  # charger serial number
+    assert UID not in text
+    assert diag["stations"][0]["station"]["model"] == "FLO Home X3"
 
 
 async def test_live_session_written_while_charging(hass: HomeAssistant, mock_api, station, setup_integration, freezer) -> None:

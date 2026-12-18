@@ -13,6 +13,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -21,7 +22,8 @@ _LOGGER = logging.getLogger(__name__)
 BASE_URL = "https://emobility.flo.ca"
 ACCOUNT_ID = "6cedc65f-98e2-4651-bdb8-88ee4936c9ba"
 CLIENT_ID = "f270e301-24ae-45fb-804d-98b9639f6183"
-IDP_BASE_URL = f"https://auth.pingone.ca/{ACCOUNT_ID}/as"
+IDP_ORIGIN = "https://auth.pingone.ca"
+IDP_BASE_URL = f"{IDP_ORIGIN}/{ACCOUNT_ID}/as"
 IDP_AUTHORIZE_URL = f"{IDP_BASE_URL}/authorize"
 IDP_TOKEN_URL = f"{IDP_BASE_URL}/token"
 SCOPE = "eMobility:all"
@@ -48,6 +50,19 @@ class FloConnectionError(FloError):
 
 class FloCommandError(FloError):
     """The API refused a request (HTTP 4xx/5xx other than 401)."""
+
+
+def _same_origin(url: str, origin: str) -> bool:
+    """True if `url` is https on exactly the host of `origin` (no other host or port)."""
+    a, b = urlsplit(url), urlsplit(origin)
+    return a.scheme == "https" and a.netloc.lower() == b.netloc.lower()
+
+
+def _login_url(url: Any) -> str:
+    """A URL taken from a login reply; the password and cookies only go to PingOne."""
+    if not isinstance(url, str) or not _same_origin(url, IDP_ORIGIN):
+        raise FloConnectionError("Login flow pointed to an unexpected server")
+    return url
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -136,7 +151,7 @@ class FloApi:
         if step.get("status") != "USERNAME_PASSWORD_REQUIRED":
             raise FloConnectionError(f"Unexpected login flow status: {step.get('status')}")
 
-        check_url = step["_links"]["usernamePassword.check"]["href"]
+        check_url = _login_url(((step.get("_links") or {}).get("usernamePassword.check") or {}).get("href"))
         async with flow.post(
             check_url,
             json={"username": self._username, "password": self._password},
@@ -153,7 +168,7 @@ class FloApi:
                 "Open the FLO app once and accept any prompt."
             )
 
-        async with flow.get(step["resumeUrl"], timeout=TIMEOUT) as resp:
+        async with flow.get(_login_url(step.get("resumeUrl")), timeout=TIMEOUT) as resp:
             step = await resp.json(content_type=None)
         code = (step.get("authorizeResponse") or {}).get("code")
         if not code:
@@ -241,9 +256,9 @@ class FloApi:
                     if resp.status == 401:
                         raise FloAuthError("API rejected the access token")
                     if resp.status >= 400:
-                        text = (await resp.text())[:300]
+                        # Only the status: the reply body may hold account details.
                         raise FloCommandError(
-                            f"{method} {url.removeprefix(BASE_URL)} -> HTTP {resp.status}: {text}"
+                            f"{method} {urlsplit(url).path} -> HTTP {resp.status}"
                         )
                     body = await resp.read()
                     if not body:
@@ -301,6 +316,10 @@ class FloApi:
             nxt = page.get("nextLink")
             if nxt and not nxt.startswith("http"):
                 nxt = f"{BASE_URL}/{nxt.lstrip('/')}"
+            if nxt and not _same_origin(nxt, BASE_URL):
+                # Never send the FLO token to another host.
+                _LOGGER.warning("Ignoring a history page link outside %s", BASE_URL)
+                break
             url = nxt
         return sessions, summary
 

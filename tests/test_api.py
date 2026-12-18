@@ -172,9 +172,10 @@ async def test_sessions_shapes(client: FloApi, aioclient_mock: AiohttpClientMock
 async def test_request_errors_and_bodies(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
     client._access_token, client._expires_at = "t", float("inf")
     stop = f"{BASE_URL}/v3.1/homestation/chargingstation/{UID}/session/stop"
-    aioclient_mock.post(stop, status=409, text="conflict")
-    with pytest.raises(FloCommandError, match="409"):
+    aioclient_mock.post(stop, status=409, text="conflict for user@example.com")
+    with pytest.raises(FloCommandError, match="409") as err:
         await client.async_stop_session(UID)
+    assert "user@example.com" not in str(err.value)  # the reply body is not echoed
 
     aioclient_mock.clear_requests()
     aioclient_mock.post(stop, text="")
@@ -263,3 +264,35 @@ async def test_timeout_is_a_connection_error(client: FloApi, aioclient_mock: Aio
     client._refresh_token = "r"
     with pytest.raises(FloConnectionError):
         await client._async_refresh()
+
+
+@pytest.mark.parametrize(
+    ("check", "resume"),
+    [
+        ("https://evil.example/flow/check", RESUME_URL),
+        ("http://auth.pingone.ca/flow/check", RESUME_URL),
+        (None, RESUME_URL),
+        (CHECK_URL, "https://auth.pingone.ca.evil.example/resume"),
+    ],
+)
+async def test_login_only_talks_to_pingone(
+    client: FloApi, aioclient_mock: AiohttpClientMocker, check, resume
+) -> None:
+    """The password and login cookies never go to a server named in a reply."""
+    links = {"usernamePassword.check": {"href": check}} if check else {}
+    aioclient_mock.post(IDP_AUTHORIZE_URL, json={"status": "USERNAME_PASSWORD_REQUIRED", "_links": links})
+    aioclient_mock.post(CHECK_URL, json={"status": "COMPLETED", "resumeUrl": resume})
+    with pytest.raises(FloConnectionError, match="unexpected server"):
+        await client.async_login()
+    for _method, url, *_ in aioclient_mock.mock_calls:
+        assert str(url).startswith("https://auth.pingone.ca/")
+
+
+async def test_session_history_stays_on_flo(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    """A next-page link to another host is not followed, so the token is not sent there."""
+    client._access_token, client._expires_at = "t", float("inf")
+    first = f"{BASE_URL}/v3.1/homestation/chargingstation/{UID}/session/history"
+    aioclient_mock.get(first, json={"sessions": [{"id": 1}], "nextLink": "https://evil.example/page2"})
+    sessions, _ = await client.async_get_session_history(UID)
+    assert sessions == [{"id": 1}]
+    assert [str(c[1]) for c in aioclient_mock.mock_calls] == [first]

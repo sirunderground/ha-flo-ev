@@ -25,6 +25,7 @@ from homeassistant.helpers.aiohttp_client import (
     async_get_clientsession,
 )
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
@@ -98,8 +99,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             for ref, r in out.items()
         }
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_IMPORT_HISTORY, _handle, supports_response=SupportsResponse.OPTIONAL
+    # Admin only: the import rewrites the Energy statistics and calls the FLO cloud.
+    async_register_admin_service(
+        hass, DOMAIN, SERVICE_IMPORT_HISTORY, _handle, supports_response=SupportsResponse.OPTIONAL
     )
     return True
 
