@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+- New **Energy rate** sensor: the electricity rate FLO uses to estimate charging costs, in currency/kWh. It shows your own flat rate when you set one in the FLO app, otherwise your utility's regional rate; both are attributes, with the tariff type. It refreshes every 6 hours and after each session, and can be used as the charger's price entity in the Energy dashboard. The rate can't be changed from Home Assistant yet.
+- Diagnostics include FLO's energy rate reply.
+
 ## 0.4.8
 - **History can no longer be lost.** The integration now keeps every charging session it has seen in a local store (`.storage/flo_ev.<entry>.sessions`). Each import is rebuilt from that store, so a shorter answer from FLO (retention limit, page limit, a partial reply) no longer erases older hours from the Energy dashboard. The store is deleted when the integration is removed.
 - **Charges land in the hours they really happened.** While a session is in progress, its energy is recorded hour by hour; once it ends, those real hours replace the estimate. Scheduled or paused charging (plug in at 18:00, charge from 22:00) now shows at 22:00 instead of 18:00. Sessions from before this version, or first seen mid-charge after a restart, still use the estimate.

@@ -50,6 +50,9 @@
       },
       "cost_12_months": {
         "default": "mdi:cash-multiple"
+      },
+      "energy_rate": {
+        "default": "mdi:cash-clock"
       }
     },
     "switch": {

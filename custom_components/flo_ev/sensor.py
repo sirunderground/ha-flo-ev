@@ -155,6 +155,7 @@ async def async_setup_entry(
     async_setup_station_entities(
         coordinator, async_add_entities, lambda uid: [FloSensor(coordinator, uid, desc) for desc in SENSORS]
         + [FloHistorySensor(coordinator, uid, *spec) for spec in HISTORY_SENSORS]
+        + [FloEnergyRateSensor(coordinator, uid)]
     )
 
 
@@ -217,3 +218,55 @@ class FloHistorySensor(FloEntity, SensorEntity):
         if value is None:
             return None
         return round(value / 1000, 3) if self._is_energy else round(value, 2)
+
+
+def energy_rate(raw: Any) -> tuple[float | None, str | None]:
+    """(rate per kWh, currency) FLO uses for cost estimates, from GET energyRate.
+
+    activeTariffType says which rate is in use: "CustomFlat" for the rate entered in
+    the FLO app, otherwise the regional utility rate.
+    """
+    if not isinstance(raw, dict):
+        return None, None
+    regional = raw.get("regionalTariff") or {}
+    if str(raw.get("activeTariffType") or "").startswith("Custom"):
+        rate = _num(raw.get("customFlatRate"))
+        if rate is not None:
+            return rate, raw.get("customFlatRateCurrency") or regional.get("currency")
+    return _num(regional.get("rate")), regional.get("currency")
+
+
+class FloEnergyRateSensor(FloEntity, SensorEntity):
+    """Electricity rate FLO uses to estimate charging costs (refreshed every 6 hours).
+
+    Usable as the price entity of the charger in the Energy dashboard.
+    """
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 4
+
+    def __init__(self, coordinator: FloCoordinator, uid: str) -> None:
+        super().__init__(coordinator, uid, "energy_rate")
+
+    def _raw(self) -> Any:
+        return self.coordinator.energy_rate.get(self._uid)
+
+    @property
+    def native_value(self) -> float | None:
+        return energy_rate(self._raw())[0]
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        currency = energy_rate(self._raw())[1]
+        return f"{currency}/{UnitOfEnergy.KILO_WATT_HOUR}" if currency else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        raw = self._raw()
+        if not isinstance(raw, dict):
+            return None
+        return {
+            "tariff_type": raw.get("activeTariffType"),
+            "custom_flat_rate": _num(raw.get("customFlatRate")),
+            "regional_rate": _num((raw.get("regionalTariff") or {}).get("rate")),
+        }

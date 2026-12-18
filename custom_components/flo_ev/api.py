@@ -350,6 +350,10 @@ class FloApi:
             "PUT", f"{BASE_URL}/v3.1/homestation/{uid}/configuration", configurations
         )
 
+    async def async_get_energy_rate(self, uid: str) -> Any:
+        """The electricity rate FLO uses to estimate charging costs."""
+        return await self._get(f"{BASE_URL}/v3.1/homestation/{uid}/energyRate")
+
     async def async_get_home_stations(self) -> list[dict[str, Any]]:
         """Return the account's home stations (OCPI / v3.1 generation, e.g. X3, X6)."""
         data = await self._get(HOMESTATION_URL)

@@ -215,6 +215,7 @@ async def test_diagnostics_redacted(hass: HomeAssistant, setup_integration) -> N
     assert "TEST123" not in text  # charger serial number
     assert UID not in text
     assert diag["stations"][0]["station"]["model"] == "FLO Home X3"
+    assert diag["energy_rate"][0]["customFlatRate"] == 0.11142
 
 
 async def test_live_session_written_while_charging(hass: HomeAssistant, mock_api, station, setup_integration, freezer) -> None:

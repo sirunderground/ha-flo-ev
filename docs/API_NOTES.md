@@ -31,7 +31,7 @@ Restriction values: `NoRestriction`, `PowerRestrictionSchedule`, `DemandResponse
 ## Read-only extras
 - `GET v3.1/homestation/chargingstation/{uid}/session/summary`: one-month energy summary
 - `GET v3.1/homestation/chargingstation/{uid}/session/history`: session history
-- `GET v3.1/homestation/{uid}/energyRate`: electricity rate used for cost estimates
+- `GET v3.1/homestation/{uid}/energyRate`: electricity rate used for cost estimates. Reply: `{"activeTariffType": "CustomFlat", "customFlatRate": 0.11142, "customFlatRateCurrency": "CAD", "regionalTariff": {"regionalTariffUid", "country", "province", "rate": 0.078, "currency": "CAD"}}`. No call to change the rate is known yet.
 - `GET v3.1/homestation/{uid}/warranty`
 - `POST v3.1/homestation/power-sharing`, `DELETE v3.1/homestation/{uid}/power-sharing`: power sharing between chargers
 

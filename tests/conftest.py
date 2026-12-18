@@ -26,6 +26,16 @@ def load_station() -> dict[str, Any]:
     return copy.deepcopy(json.loads((FIXTURES / "homestation.json").read_text())["ocpiHomeStations"][0])
 
 
+# GET energyRate as seen on a FLO Home X3 in Quebec (Dec 2026).
+ENERGY_RATE = {
+    "chargingStationUid": UID,
+    "activeTariffType": "CustomFlat",
+    "customFlatRate": 0.11142,
+    "customFlatRateCurrency": "CAD",
+    "regionalTariff": {"regionalTariffUid": "r-1", "country": "CA", "province": "QC", "rate": 0.078, "currency": "CAD"},
+}
+
+
 def charging_session(**overrides: Any) -> dict[str, Any]:
     session = {
         "id": "session-1",
@@ -75,6 +85,7 @@ def mock_api(station: dict[str, Any]):
     api.async_set_schedule = AsyncMock()
     api.async_set_configuration = AsyncMock()
     api.async_get_session_history = AsyncMock(return_value=([], {}))
+    api.async_get_energy_rate = AsyncMock(return_value=ENERGY_RATE)
     api.async_get_month_summary = AsyncMock(return_value={})
     with (
         patch("custom_components.flo_ev.FloApi", return_value=api) as api_cls,

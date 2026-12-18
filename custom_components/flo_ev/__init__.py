@@ -82,6 +82,10 @@ async def _async_import_all(
             power_kw=charging_power_kw(st),
         )
         coordinator.history[uid] = results[ref]
+        try:
+            coordinator.energy_rate[uid] = await coordinator.api.async_get_energy_rate(uid)
+        except FloError as err:
+            _LOGGER.debug("FLO energy rate unavailable: %s", err)
     coordinator.async_update_listeners()
     return results
 

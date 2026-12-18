@@ -89,6 +89,20 @@
       },
       "cost_12_months": {
         "name": "Cost last 12 months"
+      },
+      "energy_rate": {
+        "name": "Energy rate",
+        "state_attributes": {
+          "tariff_type": {
+            "name": "Tariff type"
+          },
+          "custom_flat_rate": {
+            "name": "Custom flat rate"
+          },
+          "regional_rate": {
+            "name": "Regional rate"
+          }
+        }
       }
     },
     "switch": {

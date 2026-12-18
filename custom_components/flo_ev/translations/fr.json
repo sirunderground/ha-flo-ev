@@ -89,6 +89,20 @@
       },
       "cost_12_months": {
         "name": "Coût 12 derniers mois"
+      },
+      "energy_rate": {
+        "name": "Tarif d'électricité",
+        "state_attributes": {
+          "tariff_type": {
+            "name": "Type de tarif"
+          },
+          "custom_flat_rate": {
+            "name": "Tarif fixe personnalisé"
+          },
+          "regional_rate": {
+            "name": "Tarif régional"
+          }
+        }
       }
     },
     "switch": {

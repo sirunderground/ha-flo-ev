@@ -296,3 +296,42 @@ def test_charging_power_estimate(station) -> None:
     from custom_components.flo_ev.helpers import charging_power_kw
 
     assert charging_power_kw(FloStationData(station=station)) == pytest.approx(9.24)
+
+
+async def test_energy_rate_sensor(hass: HomeAssistant, setup_integration) -> None:
+    """The rate in use (custom flat here), with the regional one as an attribute."""
+    rate = hass.states.get(f"sensor.{P}_energy_rate")
+    assert float(rate.state) == pytest.approx(0.11142)
+    assert rate.attributes["unit_of_measurement"] == "CAD/kWh"
+    assert rate.attributes["tariff_type"] == "CustomFlat"
+    assert rate.attributes["regional_rate"] == 0.078
+    assert rate.attributes["state_class"] == "measurement"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ({"activeTariffType": "Regional", "customFlatRate": 0.2, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
+        ({"activeTariffType": "CustomFlat", "customFlatRate": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
+        ({"activeTariffType": "CustomFlat", "customFlatRate": "0.1", "regionalTariff": {"currency": "CAD"}}, (0.1, "CAD")),
+        ({}, (None, None)),
+        (None, (None, None)),
+        ("oops", (None, None)),
+    ],
+)
+def test_energy_rate_variants(raw, expected) -> None:
+    from custom_components.flo_ev.sensor import energy_rate
+
+    assert energy_rate(raw) == expected
+
+
+async def test_energy_rate_unknown_without_data(hass: HomeAssistant, mock_api, config_entry) -> None:
+    from custom_components.flo_ev.api import FloConnectionError
+
+    mock_api.async_get_energy_rate.side_effect = FloConnectionError("down")
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    rate = hass.states.get(f"sensor.{P}_energy_rate")
+    assert rate.state == STATE_UNKNOWN
+    assert "tariff_type" not in rate.attributes
+    assert "unit_of_measurement" not in rate.attributes

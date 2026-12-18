@@ -340,3 +340,9 @@ async def test_command_error_keeps_status(client: FloApi, aioclient_mock: Aiohtt
     with pytest.raises(FloCommandError) as err:
         await client.async_set_configuration(UID, {})
     assert err.value.status == 400
+
+
+async def test_energy_rate(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    aioclient_mock.get(f"{BASE_URL}/v3.1/homestation/{UID}/energyRate", json={"activeTariffType": "CustomFlat"})
+    assert await client.async_get_energy_rate(UID) == {"activeTariffType": "CustomFlat"}

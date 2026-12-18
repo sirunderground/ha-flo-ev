@@ -83,6 +83,8 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         self._pending_refreshes: list[Callable[[], None]] = []
         # Last history import result per station uid (set by history import).
         self.history: dict[str, dict[str, Any]] = {}
+        # FLO's electricity rate per station uid (refreshed with the history import).
+        self.energy_rate: dict[str, Any] = {}
 
     async def _async_update_data(self) -> FloData:
         try:
