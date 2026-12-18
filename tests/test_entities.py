@@ -239,8 +239,15 @@ async def test_plugged_in_not_charging(hass: HomeAssistant, mock_api, station, c
         ("Charging", "NotCharging", STATE_OFF, STATE_ON),
         ("Charging", "SuspendedEV", STATE_OFF, STATE_ON),
         ("Charging", "Charging", STATE_ON, STATE_ON),
+        ("Charging", "SuspendedEVSE", STATE_OFF, STATE_ON),
         # Session list not caught up yet: fall back to the charger's status.
         ("Charging", None, STATE_ON, STATE_ON),
+        # Only a finished session listed: not active, so the charger's status decides.
+        ("Charging", "Completed", STATE_ON, STATE_ON),
+        # Charger status lagging behind an active charging session: the session wins.
+        ("PluggedIn", "Charging", STATE_ON, STATE_ON),
+        # Car plugged in, finished session only: nothing is charging.
+        ("PluggedIn", "Completed", STATE_OFF, STATE_OFF),
     ],
 )
 async def test_charging_follows_session_state(
