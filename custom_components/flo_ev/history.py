@@ -8,6 +8,12 @@ covers, then written as two external statistics:
 
 The whole history is recomputed on every import, so re-running it is safe
 (rows for the same hour are overwritten, never added twice).
+
+Every session ever seen is also kept in a small local store (SessionStore), so an
+import never loses older hours when FLO's history answer is shorter than before
+(retention limit, page cap, a partial reply). While a session is in progress, the
+energy it delivers is recorded hour by hour; those real hours are used in place of
+the estimate once the session is finished.
 """
 
 from __future__ import annotations
@@ -26,6 +32,11 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 HOUR = timedelta(hours=1)
+STORE_VERSION = 1
+# Use the hours recorded live only when they cover most of the session's energy.
+PROFILE_MIN_SHARE = 0.9
+# A live-only session is dropped once a session in FLO's history covers its start.
+MATCH_SLACK = timedelta(minutes=2)
 
 
 def _parse(value: Any) -> datetime | None:
@@ -40,11 +51,29 @@ def _parse(value: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def session_key(start: datetime) -> str:
+    """Key of a session in the store: its start in UTC, to the second."""
+    return start.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def hourly_buckets(
     sessions: list[dict[str, Any]],
     power_kw: float | None = None,
+    profiles: dict[str, dict[str, float]] | None = None,
 ) -> tuple[dict[datetime, float], dict[datetime, float], str | None]:
     """Return ({hour: kWh}, {hour: cost}, currency) for finished sessions.
+
+    A session with hours recorded live (`profiles`, keyed by session_key) uses those
+    hours, scaled to the session's final energy. Otherwise the energy is estimated:
 
     FLO only gives a session's start, end (unplug) and energy. With `power_kw`
     (the charger's real charging power), the energy is placed from the start of
@@ -57,11 +86,23 @@ def hourly_buckets(
     currency = None
     for s in sessions:
         start, end = _parse(s.get("startDate")), _parse(s.get("endDate"))
-        kwh = (s.get("energyTransferredWh") or 0) / 1000
+        kwh = (_num(s.get("energyTransferredWh")) or 0) / 1000
         if start is None or end is None or end <= start or kwh <= 0:
             continue
-        price = s.get("energyCost")
+        price = _num(s.get("energyCost"))
         currency = currency or s.get("currency")
+        profile = (profiles or {}).get(session_key(start)) or {}
+        recorded = sum(profile.values())
+        if recorded > 0 and recorded >= PROFILE_MIN_SHARE * kwh:
+            scale = kwh / recorded
+            for hour_iso, value in profile.items():
+                hour = _parse(hour_iso)
+                if hour is None:
+                    continue
+                energy[hour] += value * scale
+                if price is not None:
+                    cost[hour] += price * value * scale / kwh
+            continue
         if power_kw and power_kw > 0:
             charge_end = start + timedelta(hours=kwh / power_kw)
             if charge_end < end:
@@ -73,7 +114,7 @@ def hourly_buckets(
             if overlap > 0:
                 share = overlap / total
                 energy[hour] += kwh * share
-                if isinstance(price, (int, float)):
+                if price is not None:
                     cost[hour] += price * share
             hour += HOUR
     return dict(energy), dict(cost), currency
@@ -144,24 +185,168 @@ def _write_statistics(
         )
 
 
+class SessionStore:
+    """Every FLO session seen, per charger, plus the hours recorded during live sessions.
+
+    Stored in .storage/flo_ev.<entry_id>.sessions:
+    {ref: {"sessions": {key: record}, "profiles": {key: {"hours": {hour: kWh},
+    "last_wh": float, "last_seen": iso, "partial": bool}}}}
+    A record marked "live" comes from a session in progress; it is replaced as soon
+    as FLO's history lists that session.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        from homeassistant.helpers.storage import Store
+
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORE_VERSION, f"flo_ev.{entry_id}.sessions"
+        )
+        self._data: dict[str, Any] = {}
+
+    async def async_load(self) -> None:
+        self._data = await self._store.async_load() or {}
+
+    async def async_remove(self) -> None:
+        await self._store.async_remove()
+
+    def _station(self, ref: str) -> dict[str, Any]:
+        return cast(
+            "dict[str, Any]",
+            self._data.setdefault(ref, {"sessions": {}, "profiles": {}}),
+        )
+
+    def _save(self) -> None:
+        self._store.async_delay_save(lambda: self._data, 30)
+
+    def sessions(self, ref: str) -> list[dict[str, Any]]:
+        return list(self._station(ref)["sessions"].values())
+
+    def profiles(self, ref: str) -> dict[str, dict[str, float]]:
+        return {
+            key: p["hours"]
+            for key, p in self._station(ref)["profiles"].items()
+            if not p.get("partial")
+        }
+
+    def merge_history(self, ref: str, sessions: list[dict[str, Any]]) -> int:
+        """Add FLO's finished sessions; return how many were new."""
+        st = self._station(ref)
+        known: dict[str, dict[str, Any]] = st["sessions"]
+        ranges: list[tuple[datetime, datetime, str]] = []
+        new = 0
+        for s in sessions:
+            start, end = _parse(s.get("startDate")), _parse(s.get("endDate"))
+            if start is None or end is None:
+                continue
+            key = session_key(start)
+            if key not in known or known[key].get("live"):
+                new += key not in known
+            known[key] = {
+                "startDate": start.isoformat(),
+                "endDate": end.isoformat(),
+                "energyTransferredWh": _num(s.get("energyTransferredWh")),
+                "energyCost": _num(s.get("energyCost")),
+                "currency": s.get("currency"),
+            }
+            ranges.append((start, end, key))
+        # A live record whose start falls inside a session FLO now lists is that
+        # session under another start time: drop it and keep its recorded hours.
+        # Each listed session takes at most one live record, the closest by start,
+        # so the session before a restart is not swallowed by the one after it.
+        live = {
+            key: start
+            for key, rec in known.items()
+            if rec.get("live") and (start := _parse(rec.get("startDate"))) is not None
+        }
+        for a, b, match in ranges:
+            candidates = [k for k, t in live.items() if a - MATCH_SLACK <= t <= b]
+            if not candidates:
+                continue
+            key = min(candidates, key=lambda k: abs((live[k] - a).total_seconds()))
+            del live[key]
+            del known[key]
+            profiles = st["profiles"]
+            if key in profiles and match not in profiles:
+                profiles[match] = profiles.pop(key)
+        self._save()
+        return new
+
+    def record_live(
+        self, ref: str, session: dict[str, Any], now: datetime
+    ) -> datetime | None:
+        """Record the energy of an in-progress session; return its start."""
+        start = _parse(session.get("startDate"))
+        wh = _num(session.get("energyTransferredWh"))
+        if start is None or wh is None or now <= start:
+            return None
+        st = self._station(ref)
+        key = session_key(start)
+        profile = st["profiles"].setdefault(
+            key, {"hours": {}, "last_wh": None, "last_seen": None, "partial": False}
+        )
+        last_wh, last_seen = profile["last_wh"], _parse(profile["last_seen"])
+        if last_wh is None:
+            if wh > 0:  # first seen mid-session: the earlier hours are unknown
+                profile["partial"] = True
+                _spread(profile["hours"], start, now, wh / 1000)
+        elif wh > last_wh:
+            _spread(profile["hours"], max(last_seen or start, start), now, (wh - last_wh) / 1000)
+        profile["last_wh"], profile["last_seen"] = wh, now.isoformat()
+        current = st["sessions"].get(key)
+        if current is None or current.get("live"):
+            cost = session.get("cost") or {}
+            st["sessions"][key] = {
+                "startDate": start.isoformat(),
+                "endDate": now.isoformat(),
+                "energyTransferredWh": wh,
+                "energyCost": _num(cost.get("estimatedCost")),
+                "currency": cost.get("currency"),
+                "live": True,
+            }
+        self._save()
+        return start
+
+
+def _spread(hours: dict[str, float], start: datetime, end: datetime, kwh: float) -> None:
+    """Add `kwh` to `hours` ({hour iso: kWh}), evenly over start..end."""
+    if kwh <= 0:
+        return
+    if end <= start:
+        key = start.replace(minute=0, second=0, microsecond=0).isoformat()
+        hours[key] = hours.get(key, 0.0) + kwh
+        return
+    total = (end - start).total_seconds()
+    hour = start.replace(minute=0, second=0, microsecond=0)
+    while hour < end:
+        overlap = (min(end, hour + HOUR) - max(start, hour)).total_seconds()
+        if overlap > 0:
+            key = hour.isoformat()
+            hours[key] = hours.get(key, 0.0) + kwh * overlap / total
+        hour += HOUR
+
+
 async def async_import_history(
     hass: HomeAssistant,
     api: FloApi,
+    store: SessionStore,
     uid: str,
     ref: str,
     name: str,
     power_kw: float | None = None,
 ) -> dict[str, Any]:
-    """Fetch the station's history and write it as external statistics.
+    """Fetch the station's history, merge it into the store and rewrite the statistics.
 
-    The two statistics are cleared first, so hours that no longer have energy
-    (for example after a change in how sessions are spread) don't keep old rows.
+    The statistics are cleared first, so hours that no longer have energy don't keep
+    old rows. That is safe because they are rebuilt from every session ever seen,
+    not only from what FLO returned this time.
     """
     # Imported here so the pure helpers above stay testable without Home Assistant.
     from homeassistant.components.recorder import get_instance
 
-    sessions, summary = await api.async_get_session_history(uid)
-    energy, cost, currency = hourly_buckets(sessions, power_kw)
+    fetched, summary = await api.async_get_session_history(uid)
+    store.merge_history(ref, fetched)
+    sessions = store.sessions(ref)
+    energy, cost, currency = hourly_buckets(sessions, power_kw, store.profiles(ref))
     energy_id, cost_id = statistic_ids(ref)
     if energy:
         get_instance(hass).async_clear_statistics([energy_id, cost_id])
@@ -179,54 +364,29 @@ async def async_import_history(
         "energy_statistic": energy_id,
         "cost_statistic": cost_id if cost and currency else None,
         "summary": summary,
-        "raw_sessions": sessions,
     }
     _LOGGER.info(
         "FLO history imported for %s: %s",
         ref,
-        {k: v for k, v in result.items() if k not in ("summary", "raw_sessions")},
+        {k: v for k, v in result.items() if k != "summary"},
     )
     return result
 
 
-def live_session_as_finished(session: dict[str, Any], now: datetime) -> dict[str, Any] | None:
-    """Turn the in-progress session into a history-like record that ends `now`."""
-    start = _parse(session.get("startDate"))
-    wh = session.get("energyTransferredWh")
-    if start is None or not isinstance(wh, (int, float)) or wh <= 0 or now <= start:
-        return None
-    cost = session.get("cost") or {}
-    return {
-        "startDate": start.isoformat(),
-        "endDate": now.isoformat(),
-        "energyTransferredWh": wh,
-        "energyCost": cost.get("estimatedCost"),
-        "currency": cost.get("currency"),
-    }
-
-
 def write_live_session(
     hass: HomeAssistant,
+    store: SessionStore,
     ref: str,
     name: str,
-    finished_sessions: list[dict[str, Any]],
-    session: dict[str, Any],
-    now: datetime,
+    start: datetime,
     power_kw: float | None = None,
 ) -> int:
-    """Add the in-progress session to the history statistics; return hours written.
+    """Rewrite the statistics from the live session's first hour on; return hours written.
 
-    Past rows don't change, so only the hours from the session's start on are
-    rewritten, with cumulative sums that continue from the finished sessions.
+    Sums are rebuilt from every stored session, so a session that FLO restarted
+    keeps its energy until FLO's history lists it.
     """
-    live = live_session_as_finished(session, now)
-    if live is None:
-        return 0
-    start = _parse(live["startDate"])
-    assert start is not None
-    # Don't count the session twice if FLO's history already has it.
-    finished = [s for s in finished_sessions if _parse(s.get("startDate")) != start]
-    energy, cost, currency = hourly_buckets([*finished, live], power_kw)
+    energy, cost, currency = hourly_buckets(store.sessions(ref), power_kw, store.profiles(ref))
     from_hour = start.replace(minute=0, second=0, microsecond=0)
     _write_statistics(hass, ref, name, energy, cost, currency, from_hour)
     return sum(1 for hour in energy if hour >= from_hour)

@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import FloConfigEntry
 from .coordinator import FloCoordinator
 from .entity import FloEntity, async_setup_station_entities, flo_error
+from .api import FloCommandError
 from .helpers import configurations, restricted_access
 
 # Send one command to FLO at a time.
@@ -41,8 +42,20 @@ class FloAccessLock(FloEntity, LockEntity):
         if not cfg:
             raise flo_error("no_configuration")
         current = cfg.get("restrictedAccess") or {}
-        cfg["restrictedAccess"] = {"version": current.get("version", "1.0.0"), "value": restricted}
-        await self._async_command(self.coordinator.api.async_set_configuration(self.uid, cfg))
+        setting = {"version": current.get("version", "1.0.0"), "value": restricted}
+        await self._async_command(self._send(cfg, setting))
+
+    async def _send(self, cfg: dict[str, Any], setting: dict[str, Any]) -> None:
+        """Send only the access setting, so the charger doesn't re-apply every setting
+        (which restarted a charging session). Fall back to the full set, as the FLO
+        app sends it, if FLO refuses a partial body."""
+        api = self.coordinator.api
+        try:
+            await api.async_set_configuration(self.uid, {"restrictedAccess": setting})
+        except FloCommandError as err:
+            if err.status not in (400, 422):
+                raise
+            await api.async_set_configuration(self.uid, {**cfg, "restrictedAccess": setting})
 
     async def async_lock(self, **kwargs: Any) -> None:
         await self._set(True)

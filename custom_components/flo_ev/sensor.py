@@ -181,9 +181,12 @@ HISTORY_SENSORS: tuple[tuple[str, str, str], ...] = (
 
 
 class FloHistorySensor(FloEntity, SensorEntity):
-    """Energy or cost totals from FLO's session history summary."""
+    """Energy or cost totals from FLO's session history summary.
 
-    _attr_state_class = SensorStateClass.TOTAL
+    These are rolling windows (last 31 days, last 12 months): they go down when old
+    sessions leave the window, so they have no state class. A TOTAL state class
+    would make Home Assistant record those drops as negative consumption.
+    """
 
     def __init__(self, coordinator: FloCoordinator, uid: str, key: str, block: str, field: str) -> None:
         super().__init__(coordinator, uid, key)

@@ -39,7 +39,7 @@ from .const import (
 )
 from .coordinator import FloCoordinator, FloStationData
 from .helpers import charging_power_kw
-from .history import async_import_history, write_live_session
+from .history import SessionStore, async_import_history, write_live_session
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -73,7 +73,13 @@ async def _async_import_all(
     for uid, st in coordinator.data.stations.items():
         ref, name = _ref_and_name(uid, st)
         results[ref] = await async_import_history(
-            hass, coordinator.api, uid, ref, name, power_kw=charging_power_kw(st)
+            hass,
+            coordinator.api,
+            coordinator.store,
+            uid,
+            ref,
+            name,
+            power_kw=charging_power_kw(st),
         )
         coordinator.history[uid] = results[ref]
     coordinator.async_update_listeners()
@@ -95,7 +101,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     translation_placeholders={"error": str(err)},
                 ) from err
         return {
-            ref: {k: v for k, v in r.items() if k not in ("summary", "raw_sessions")}
+            ref: {k: v for k, v in r.items() if k != "summary"}
             for ref, r in out.items()
         }
 
@@ -123,6 +129,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
         login_session=async_create_clientsession(hass),
     )
     coordinator = FloCoordinator(hass, entry, api)
+    coordinator.store = SessionStore(hass, entry.entry_id)
+    await coordinator.store.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
@@ -154,16 +162,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
         async_track_time_interval(hass, _background_import, HISTORY_INTERVAL)
     )
 
-    # Live: while a session is in progress, keep its hours in the history statistics.
+    # Live: while a session is in progress, record its energy hour by hour at every
+    # poll, and rewrite its hours in the history statistics every few minutes.
     last_live_write: dict[str, datetime] = {}
 
     @callback
     def _write_live_sessions() -> None:
         now = dt_util.utcnow()
         for uid, st in coordinator.data.stations.items():
-            history = coordinator.history.get(uid)
-            if not st.active or not st.session or history is None:
+            if not st.active or not st.session:
                 continue
+            ref, name = _ref_and_name(uid, st)
+            start = coordinator.store.record_live(ref, st.session, now)
+            if start is None or uid not in coordinator.history:
+                continue  # wait for the first import before writing statistics
             previous = last_live_write.get(uid)
             if (
                 previous is not None
@@ -171,16 +183,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
                 and previous.hour == now.hour
             ):
                 continue
-            ref, name = _ref_and_name(uid, st)
-            write_live_session(
-                hass,
-                ref,
-                name,
-                history.get("raw_sessions") or [],
-                st.session,
-                now,
-                charging_power_kw(st),
-            )
+            write_live_session(hass, coordinator.store, ref, name, start, charging_power_kw(st))
             last_live_write[uid] = now
 
     entry.async_on_unload(coordinator.async_add_listener(_write_live_sessions))
@@ -217,3 +220,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: FloConfigEntry) -> None:
+    """Delete the stored sessions when the integration is removed."""
+    await SessionStore(hass, entry.entry_id).async_remove()

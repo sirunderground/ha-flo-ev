@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.8
+- **History can no longer be lost.** The integration now keeps every charging session it has seen in a local store (`.storage/flo_ev.<entry>.sessions`). Each import is rebuilt from that store, so a shorter answer from FLO (retention limit, page limit, a partial reply) no longer erases older hours from the Energy dashboard. The store is deleted when the integration is removed.
+- **Charges land in the hours they really happened.** While a session is in progress, its energy is recorded hour by hour; once it ends, those real hours replace the estimate. Scheduled or paused charging (plug in at 18:00, charge from 22:00) now shows at 22:00 instead of 18:00. Sessions from before this version, or first seen mid-charge after a restart, still use the estimate.
+- **Restarted sessions:** when FLO ends a session and starts a new one while the car keeps charging (seen after a settings change), the integration now fires `flo_ev_session_ended` and `flo_ev_session_started`, imports the history shortly after, and keeps the first session's energy in the statistics until FLO lists it. Before, the Energy dashboard could show a negative bar.
+- **Access lock** sends only the access setting instead of every charger setting, which is what restarted the session. If FLO refuses that, it falls back to sending all settings, as before.
+- **Rolling totals** (energy and cost for the last 31 days and 12 months) no longer have a state class. They go down when old sessions leave the window, which Home Assistant recorded as negative consumption. Home Assistant may offer to delete their old long-term statistics.
+- Empty or non-JSON replies from FLO are now treated as connection problems (the last values are kept for up to 5 minutes) instead of errors. A warning is logged if the history has more pages than the integration reads.
+
 ## 0.4.7
 - Fix: the **Charging** binary sensor is now on only while the car actually takes energy. The charger keeps its status at "Charging" for the whole session, even when the car is full or paused, so the sensor used to stay on for hours at 0 kW. It now follows the session state ("Charging" vs "NotCharging") whenever a session is active. The **Charging session** switch is unchanged: it stays on while a session is open.
 

@@ -123,6 +123,9 @@ async def test_history_sensors(hass: HomeAssistant, setup_integration) -> None:
     cost = hass.states.get(f"sensor.{P}_cost_last_12_months")
     assert float(cost.state) == 208.07
     assert cost.attributes["unit_of_measurement"] == "CAD"
+    # Rolling windows go down as old sessions leave them: no state class, no statistics.
+    assert "state_class" not in cost.attributes
+    assert "state_class" not in hass.states.get(f"sensor.{P}_energy_last_31_days").attributes
 
 
 async def _call(hass, domain, service, entity_id, **data):
@@ -170,12 +173,29 @@ async def test_current_limit(hass: HomeAssistant, mock_api, setup_integration) -
 
 
 async def test_lock(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    """Only the access setting is sent, so the charger doesn't re-apply every setting."""
     await _call(hass, "lock", "lock", f"lock.{P}_access")
     cfg = mock_api.async_set_configuration.await_args.args[1]
-    assert cfg["restrictedAccess"] == {"version": "1.0.0", "value": True}
-    assert cfg["timezone"]["value"] == "America/Toronto"
+    assert cfg == {"restrictedAccess": {"version": "1.0.0", "value": True}}
     await _call(hass, "lock", "unlock", f"lock.{P}_access")
-    assert mock_api.async_set_configuration.await_args.args[1]["restrictedAccess"]["value"] is False
+    assert mock_api.async_set_configuration.await_args.args[1] == {"restrictedAccess": {"version": "1.0.0", "value": False}}
+
+
+@pytest.mark.parametrize("status", [400, 422])
+async def test_lock_falls_back_to_full_configuration(hass: HomeAssistant, mock_api, setup_integration, status) -> None:
+    mock_api.async_set_configuration.side_effect = [FloCommandError("bad", status), None]
+    await _call(hass, "lock", "lock", f"lock.{P}_access")
+    full = mock_api.async_set_configuration.await_args.args[1]
+    assert full["restrictedAccess"]["value"] is True
+    assert full["timezone"]["value"] == "America/Toronto"
+    assert mock_api.async_set_configuration.await_count == 2
+
+
+async def test_lock_other_error_is_not_retried(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    mock_api.async_set_configuration.side_effect = FloCommandError("down", 503)
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "lock", "lock", f"lock.{P}_access")
+    assert mock_api.async_set_configuration.await_count == 1
 
 
 async def test_charge_now(hass: HomeAssistant, mock_api, setup_integration) -> None:

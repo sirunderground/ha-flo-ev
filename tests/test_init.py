@@ -219,14 +219,15 @@ async def test_diagnostics_redacted(hass: HomeAssistant, setup_integration) -> N
 
 async def test_live_session_written_while_charging(hass: HomeAssistant, mock_api, station, setup_integration, freezer) -> None:
     coordinator = setup_integration.runtime_data
-    coordinator.history[UID] = {"raw_sessions": HISTORY}
+    coordinator.history[UID] = {"summary": {}}
     station["evse"]["status"] = "Charging"
     mock_api.async_get_sessions.return_value = [charging_session(startDate="2026-12-13T18:00:00Z")]
     with patch("custom_components.flo_ev.write_live_session") as write:
         await _refresh(hass, setup_integration)
         assert write.call_count == 1
         args = write.call_args.args
-        assert args[1] == "TEST123" and args[3] == HISTORY and args[6] == pytest.approx(9.24)
+        assert args[1] is coordinator.store and args[2] == "TEST123"
+        assert args[4].isoformat() == "2026-12-13T18:00:00+00:00" and args[5] == pytest.approx(9.24)
 
         await _refresh(hass, setup_integration)  # within 5 minutes: throttled
         assert write.call_count == 1
@@ -234,6 +235,34 @@ async def test_live_session_written_while_charging(hass: HomeAssistant, mock_api
         freezer.tick(timedelta(minutes=6))
         await _refresh(hass, setup_integration)
         assert write.call_count == 2
+    # Every poll recorded the session's energy, throttled or not.
+    assert coordinator.store.sessions("TEST123")[0]["live"] is True
+
+
+async def test_session_restart_fires_end_and_start(hass: HomeAssistant, mock_api, station, setup_integration) -> None:
+    """FLO replacing the active session mid-charge is reported as end + start."""
+    station["evse"]["status"] = "Charging"
+    mock_api.async_get_sessions.return_value = [charging_session(id="a")]
+    await _refresh(hass, setup_integration)
+    events = async_capture_events(hass, "flo_ev_session_ended")
+    started = async_capture_events(hass, "flo_ev_session_started")
+    mock_api.async_get_sessions.return_value = [charging_session(id="b", energyTransferredWh=0)]
+    with patch("custom_components.flo_ev.async_call_later") as later:
+        await _refresh(hass, setup_integration)
+    assert [e.data["session_id"] for e in events] == ["a"]
+    assert [e.data["session_id"] for e in started] == ["b"]
+    assert later.call_count == 2  # history import scheduled after the end
+    await _refresh(hass, setup_integration)  # same session: nothing more
+    assert len(events) == 1
+
+
+async def test_remove_entry_deletes_store(hass: HomeAssistant, setup_integration, hass_storage) -> None:
+    setup_integration.runtime_data.store._data = {"X": {"sessions": {}, "profiles": {}}}
+    await setup_integration.runtime_data.store._store.async_save({"X": {}})
+    assert f"flo_ev.{setup_integration.entry_id}.sessions" in hass_storage
+    await hass.config_entries.async_remove(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    assert f"flo_ev.{setup_integration.entry_id}.sessions" not in hass_storage
 
 
 async def test_no_live_write_without_history_or_session(hass: HomeAssistant, mock_api, station, setup_integration) -> None:
@@ -242,7 +271,7 @@ async def test_no_live_write_without_history_or_session(hass: HomeAssistant, moc
     mock_api.async_get_sessions.return_value = [charging_session()]
     with patch("custom_components.flo_ev.write_live_session") as write:
         await _refresh(hass, setup_integration)  # history not imported yet
-        coordinator.history[UID] = {"raw_sessions": []}
+        coordinator.history[UID] = {"summary": {}}
         mock_api.async_get_sessions.return_value = []
         await _refresh(hass, setup_integration)  # no active session
     write.assert_not_called()

@@ -51,6 +51,10 @@ class FloConnectionError(FloError):
 class FloCommandError(FloError):
     """The API refused a request (HTTP 4xx/5xx other than 401)."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 def _same_origin(url: str, origin: str) -> bool:
     """True if `url` is https on exactly the host of `origin` (no other host or port)."""
@@ -258,7 +262,8 @@ class FloApi:
                     if resp.status >= 400:
                         # Only the status: the reply body may hold account details.
                         raise FloCommandError(
-                            f"{method} {urlsplit(url).path} -> HTTP {resp.status}"
+                            f"{method} {urlsplit(url).path} -> HTTP {resp.status}",
+                            resp.status,
                         )
                     body = await resp.read()
                     if not body:
@@ -310,7 +315,9 @@ class FloApi:
             if not url or url in seen:
                 break
             seen.add(url)
-            page = await self._request("GET", url) or {}
+            page = await self._request("GET", url)
+            if not isinstance(page, dict):
+                raise FloConnectionError(f"Unexpected history reply: {type(page).__name__}")
             sessions.extend(page.get("sessions") or [])
             summary = summary or (page.get("summary") or {})
             nxt = page.get("nextLink")
@@ -321,6 +328,9 @@ class FloApi:
                 _LOGGER.warning("Ignoring a history page link outside %s", BASE_URL)
                 break
             url = nxt
+        else:
+            if url and url not in seen:
+                _LOGGER.warning("FLO history has more than %d pages; stopped there", max_pages)
         return sessions, summary
 
     async def async_get_month_summary(self, uid: str) -> dict[str, Any]:
@@ -343,6 +353,8 @@ class FloApi:
     async def async_get_home_stations(self) -> list[dict[str, Any]]:
         """Return the account's home stations (OCPI / v3.1 generation, e.g. X3, X6)."""
         data = await self._get(HOMESTATION_URL)
+        if not isinstance(data, dict):
+            raise FloConnectionError(f"Unexpected home stations reply: {type(data).__name__}")
         stations = list(data.get("ocpiHomeStations") or [])
         if data.get("legacyHomeStations"):
             _LOGGER.info(
@@ -356,6 +368,8 @@ class FloApi:
         data = await self._get(SESSIONS_URL)
         if isinstance(data, list):
             return list(data)
+        if not isinstance(data, dict):
+            raise FloConnectionError(f"Unexpected sessions reply: {type(data).__name__}")
         for key in ("items", "sessions", "data"):
             if isinstance(data.get(key), list):
                 return list(data[key])

@@ -17,6 +17,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import FloApi, FloAuthError, FloError
+from .history import SessionStore
 from .const import (
     ACTIVE_SESSION_STATES,
     DOMAIN,
@@ -73,6 +74,10 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         )
         self.api = api
         self._in_session: dict[str, bool] = {}
+        # Last active session per station, to notice when FLO replaces it mid-charge.
+        self._active_session: dict[str, dict[str, Any]] = {}
+        # Every session seen (set up by async_setup_entry before the first refresh).
+        self.store: SessionStore
         self._offline_since: dict[str, datetime] = {}
         self._last_success: datetime | None = None
         self._pending_refreshes: list[Callable[[], None]] = []
@@ -134,20 +139,47 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
             in_session = st.active or (st.station.get("evse") or {}).get("status") == "Charging"
             previous = self._in_session.get(uid)
             self._in_session[uid] = in_session
-            if previous is None or previous == in_session:
+            current = st.session if st.active and st.session else None
+            last = self._active_session.get(uid)
+            if current is not None:
+                self._active_session[uid] = current
+            else:
+                self._active_session.pop(uid, None)
+            if previous is None:
                 continue
-            session = st.session or {}
-            wh = session.get("energyTransferredWh")
-            event = EVENT_SESSION_STARTED if in_session else EVENT_SESSION_ENDED
-            event_data = {
-                "station_uid": uid,
-                "station_reference": st.station.get("physicalReference"),
-                "session_id": session.get("id"),
-                "session_state": session.get("sessionState"),
-                "energy_kwh": round(wh / 1000, 3) if isinstance(wh, (int, float)) else None,
-            }
-            _LOGGER.debug("Firing %s: %s", event, event_data)
-            self.hass.bus.async_fire(event, event_data)
+            if previous and in_session:
+                # FLO sometimes ends a session and starts a new one while the car keeps
+                # charging (seen after a settings change): report it as end + start.
+                if (
+                    last is not None
+                    and current is not None
+                    and last.get("id")
+                    and current.get("id")
+                    and last.get("id") != current.get("id")
+                ):
+                    self._fire(EVENT_SESSION_ENDED, uid, st, last)
+                    self._fire(EVENT_SESSION_STARTED, uid, st, current)
+                continue
+            if previous == in_session:
+                continue
+            if in_session:
+                self._fire(EVENT_SESSION_STARTED, uid, st, st.session or {})
+            else:
+                self._fire(EVENT_SESSION_ENDED, uid, st, st.session or last or {})
+
+    def _fire(
+        self, event: str, uid: str, st: FloStationData, session: dict[str, Any]
+    ) -> None:
+        wh = session.get("energyTransferredWh")
+        event_data = {
+            "station_uid": uid,
+            "station_reference": st.station.get("physicalReference"),
+            "session_id": session.get("id"),
+            "session_state": session.get("sessionState"),
+            "energy_kwh": round(wh / 1000, 3) if isinstance(wh, (int, float)) else None,
+        }
+        _LOGGER.debug("Firing %s: %s", event, event_data)
+        self.hass.bus.async_fire(event, event_data)
 
     @callback
     def async_refresh_soon(self) -> None:

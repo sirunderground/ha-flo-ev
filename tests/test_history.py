@@ -63,7 +63,7 @@ async def test_import_without_sessions(hass: HomeAssistant) -> None:
     api = MagicMock()
     api.async_get_session_history = AsyncMock(return_value=([], {}))
     with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
-        result = await history.async_import_history(hass, api, "uid", "REF", "FLO REF")
+        result = await history.async_import_history(hass, api, history.SessionStore(hass, "e1"), "uid", "REF", "FLO REF")
     add.assert_not_called()
     assert result["sessions"] == 0
     assert result["total_cost"] is None
@@ -76,7 +76,7 @@ async def test_import_energy_without_currency(hass: HomeAssistant) -> None:
     sessions = [{"startDate": "2026-01-01T10:00:00Z", "endDate": "2026-01-01T11:00:00Z", "energyTransferredWh": 1000, "energyCost": 0.1}]
     api.async_get_session_history = AsyncMock(return_value=(sessions, {}))
     with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
-        result = await history.async_import_history(hass, api, "uid", "REF", "FLO REF")
+        result = await history.async_import_history(hass, api, history.SessionStore(hass, "e1"), "uid", "REF", "FLO REF")
     assert add.call_count == 1  # energy only: cost needs a currency
     assert add.call_args.args[1]["statistic_id"] == "flo_ev:ref_energy"
     assert result["cost_statistic"] is None
@@ -125,63 +125,142 @@ async def test_import_clears_old_rows_first(hass: HomeAssistant) -> None:
         patch("homeassistant.components.recorder.get_instance", return_value=recorder),
         patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add,
     ):
-        result = await history.async_import_history(hass, api, "uid", "REF", "FLO REF", power_kw=9.24)
+        result = await history.async_import_history(hass, api, history.SessionStore(hass, "e1"), "uid", "REF", "FLO REF", power_kw=9.24)
     recorder.async_clear_statistics.assert_called_once_with(["flo_ev:ref_energy", "flo_ev:ref_cost"])
     assert add.call_count == 2
     assert result["hours"] == 1  # one hour of charging at 9.24 kW, not 10 spread-out hours
 
 
-def test_live_session_as_finished() -> None:
-    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
-    live = history.live_session_as_finished(
-        {"startDate": "2026-12-13T18:38:50+00:00", "energyTransferredWh": 4000, "cost": {"estimatedCost": 0.45, "currency": "CAD"}},
-        now,
-    )
-    assert live == {
-        "startDate": "2026-12-13T18:38:50+00:00",
-        "endDate": "2026-12-13T20:00:00+00:00",
-        "energyTransferredWh": 4000,
-        "energyCost": 0.45,
-        "currency": "CAD",
+def _store(hass: HomeAssistant) -> history.SessionStore:
+    return history.SessionStore(hass, "entry")
+
+
+S1 = {"startDate": "2025-12-14T21:00:00Z", "endDate": "2025-12-14T23:00:00Z", "energyTransferredWh": 10000, "energyCost": 1.2, "currency": "CAD"}
+S2 = {"startDate": "2026-12-01T01:00:00Z", "endDate": "2026-12-01T02:00:00Z", "energyTransferredWh": 5000, "energyCost": 0.6, "currency": "CAD"}
+
+
+async def test_import_never_loses_older_sessions(hass: HomeAssistant) -> None:
+    """A shorter reply from FLO (retention, page cap, glitch) keeps the older hours."""
+    store = _store(hass)
+    api = MagicMock()
+    api.async_get_session_history = AsyncMock(return_value=([S1, S2], {}))
+    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics"):
+        first = await history.async_import_history(hass, api, store, "uid", "REF", "FLO REF")
+    api.async_get_session_history = AsyncMock(return_value=([S2], {}))  # S1 no longer listed
+    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
+        second = await history.async_import_history(hass, api, store, "uid", "REF", "FLO REF")
+    assert first["total_kwh"] == second["total_kwh"] == 15.0
+    assert second["sessions"] == 2
+    assert add.call_args_list[0].args[2][-1]["sum"] == pytest.approx(15.0)
+
+
+async def test_store_persists_and_reloads(hass: HomeAssistant, hass_storage) -> None:
+    store = _store(hass)
+    await store.async_load()
+    store.merge_history("REF", [S1])
+    await store._store.async_save(store._data)
+    again = _store(hass)
+    await again.async_load()
+    assert [s["energyTransferredWh"] for s in again.sessions("REF")] == [10000]
+    await again.async_remove()
+    assert "flo_ev.entry.sessions" not in hass_storage
+
+
+def test_store_merge_skips_bad_and_counts_new(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    assert store.merge_history("REF", [S1, {"startDate": None}, {"startDate": "2026-01-01T00:00:00Z"}]) == 1
+    assert store.merge_history("REF", [S1, S2]) == 1  # S1 known, S2 new
+    assert len(store.sessions("REF")) == 2
+
+
+def test_live_hours_recorded_and_used(hass: HomeAssistant) -> None:
+    """Hours seen live replace the estimate: a scheduled charge lands where it happened."""
+    store = _store(hass)
+    start = "2026-12-15T23:00:00Z"  # plugged in at 23:00 (UTC), charging held until 03:00
+    for hour, wh in ((23, 0), (1, 0), (3, 0), (4, 9000), (5, 18000)):
+        day = 15 if hour == 23 else 16
+        store.record_live("REF", {"startDate": start, "energyTransferredWh": wh}, datetime(2026, 12, day, hour, 0, tzinfo=UTC))
+    energy, _, _ = history.hourly_buckets(store.sessions("REF"), power_kw=9.24, profiles=store.profiles("REF"))
+    assert energy == {
+        datetime(2026, 12, 16, 3, tzinfo=UTC): pytest.approx(9.0),
+        datetime(2026, 12, 16, 4, tzinfo=UTC): pytest.approx(9.0),
     }
-    for bad in (
-        {"energyTransferredWh": 4000},  # no start
-        {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": 0},  # nothing yet
-        {"startDate": "2026-12-13T21:00:00Z", "energyTransferredWh": 10},  # starts after now
-        {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": "x"},
-    ):
-        assert history.live_session_as_finished(bad, now) is None
+    # Without the recorded hours, the estimate would put it at 23:00-01:00.
+    estimate, _, _ = history.hourly_buckets(store.sessions("REF"), power_kw=9.24)
+    assert datetime(2026, 12, 15, 23, tzinfo=UTC) in estimate
+
+    # FLO's history then lists the session (final 18.4 kWh, same start): hours are scaled.
+    store.merge_history("REF", [{"startDate": start, "endDate": "2026-12-16T12:00:00Z", "energyTransferredWh": 18400, "energyCost": 2.0, "currency": "CAD"}])
+    energy, cost, _ = history.hourly_buckets(store.sessions("REF"), power_kw=9.24, profiles=store.profiles("REF"))
+    assert sum(energy.values()) == pytest.approx(18.4)
+    assert energy[datetime(2026, 12, 16, 3, tzinfo=UTC)] == pytest.approx(9.2)
+    assert sum(cost.values()) == pytest.approx(2.0)
+
+
+def test_partial_live_hours_are_not_trusted(hass: HomeAssistant) -> None:
+    """First seen mid-session (HA restarted): fall back to the estimate."""
+    store = _store(hass)
+    store.record_live("REF", {"startDate": "2026-12-16T10:00:00Z", "energyTransferredWh": 9000}, datetime(2026, 12, 16, 12, tzinfo=UTC))
+    assert store.profiles("REF") == {}
+    assert store.record_live("REF", {"startDate": None, "energyTransferredWh": 1}, datetime(2026, 12, 16, 12, tzinfo=UTC)) is None
+    assert store.record_live("REF", {"startDate": "2026-12-16T13:00:00Z", "energyTransferredWh": 1}, datetime(2026, 12, 16, 12, tzinfo=UTC)) is None
+
+
+def test_restarted_session_keeps_its_energy(hass: HomeAssistant) -> None:
+    """FLO restarts a session mid-charge: the first one's energy stays counted."""
+    store = _store(hass)
+    a, b = "2026-12-16T14:54:00Z", "2026-12-16T14:55:35Z"
+    store.record_live("REF", {"startDate": a, "energyTransferredWh": 0}, datetime(2026, 12, 16, 14, 54, 10, tzinfo=UTC))
+    store.record_live("REF", {"startDate": a, "energyTransferredWh": 130}, datetime(2026, 12, 16, 14, 55, 7, tzinfo=UTC))
+    store.record_live("REF", {"startDate": b, "energyTransferredWh": 0}, datetime(2026, 12, 16, 14, 55, 40, tzinfo=UTC))
+    store.record_live("REF", {"startDate": b, "energyTransferredWh": 4600}, datetime(2026, 12, 16, 15, 25, tzinfo=UTC))
+    energy, _, _ = history.hourly_buckets(store.sessions("REF"), profiles=store.profiles("REF"))
+    assert sum(energy.values()) == pytest.approx(4.73)
+
+    # FLO's history lists B with a slightly different start; the live record of B
+    # is replaced and its hours move to FLO's record. A stays until FLO lists it.
+    store.merge_history("REF", [{"startDate": "2026-12-16T14:55:00Z", "endDate": "2026-12-16T16:00:00Z", "energyTransferredWh": 4700}])
+    energy, _, _ = history.hourly_buckets(store.sessions("REF"), profiles=store.profiles("REF"))
+    assert sum(energy.values()) == pytest.approx(4.83)
+    assert len(store.sessions("REF")) == 2
+
+
+def test_live_meter_going_backwards_is_ignored(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    start = "2026-12-16T10:00:00Z"
+    for minute, wh in ((1, 0), (30, 4000), (31, 3900), (59, 8000)):
+        store.record_live("REF", {"startDate": start, "energyTransferredWh": wh}, datetime(2026, 12, 16, 10, minute, tzinfo=UTC))
+    assert sum(store.profiles("REF")[history.session_key(history._parse(start))].values()) == pytest.approx(8.1)
+
+
+def test_spread_same_instant() -> None:
+    hours: dict[str, float] = {}
+    t = datetime(2026, 12, 16, 10, 30, tzinfo=UTC)
+    history._spread(hours, t, t, 1.0)
+    history._spread(hours, t, t, 0)
+    assert hours == {"2026-12-16T10:00:00+00:00": 1.0}
 
 
 async def test_write_live_session(hass: HomeAssistant) -> None:
-    finished = [
-        {"startDate": "2026-12-10T10:00:00Z", "endDate": "2026-12-10T12:00:00Z", "energyTransferredWh": 10000, "energyCost": 1.0, "currency": "CAD"},
-    ]
-    live = {"startDate": "2026-12-13T18:30:00Z", "energyTransferredWh": 9240, "cost": {"estimatedCost": 1.0, "currency": "CAD"}}
-    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
+    store = _store(hass)
+    store.merge_history("REF", [S1])
+    start = "2026-12-13T18:30:00Z"
+    store.record_live("REF", {"startDate": start, "energyTransferredWh": 0}, datetime(2026, 12, 13, 18, 31, tzinfo=UTC))
+    t0 = store.record_live("REF", {"startDate": start, "energyTransferredWh": 9240, "cost": {"estimatedCost": 1.0, "currency": "CAD"}}, datetime(2026, 12, 13, 19, 31, tzinfo=UTC))
     with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
-        hours = history.write_live_session(hass, "REF", "FLO REF", finished, live, now, power_kw=9.24)
-    assert hours == 2  # 18:30-19:00 and 19:00-19:30 at 9.24 kW
+        hours = history.write_live_session(hass, store, "REF", "FLO REF", t0, power_kw=9.24)
+    assert hours == 2
     energy_rows = add.call_args_list[0].args[2]
-    assert [r["start"] for r in energy_rows] == [
-        datetime(2026, 12, 13, 18, tzinfo=UTC),
-        datetime(2026, 12, 13, 19, tzinfo=UTC),
-    ]
-    # Cumulative sums continue from the finished sessions (10 kWh).
-    assert energy_rows[0]["sum"] == pytest.approx(10 + 4.62)
-    assert energy_rows[1]["sum"] == pytest.approx(10 + 9.24)
-    cost_rows = add.call_args_list[1].args[2]
-    assert cost_rows[-1]["sum"] == pytest.approx(2.0)
+    assert [r["start"] for r in energy_rows] == [datetime(2026, 12, 13, 18, tzinfo=UTC), datetime(2026, 12, 13, 19, tzinfo=UTC)]
+    assert energy_rows[-1]["sum"] == pytest.approx(10 + 9.24)  # continues from S1
+    assert add.call_args_list[1].args[2][-1]["sum"] == pytest.approx(2.2)
 
 
-async def test_write_live_session_not_counted_twice(hass: HomeAssistant) -> None:
-    """If FLO's history already lists the session, it isn't added a second time."""
-    session = {"startDate": "2026-12-13T18:00:00Z", "endDate": "2026-12-13T19:00:00Z", "energyTransferredWh": 5000}
-    live = {"startDate": "2026-12-13T18:00:00Z", "energyTransferredWh": 6000}
-    now = datetime(2026, 12, 13, 20, 0, tzinfo=UTC)
-    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
-        history.write_live_session(hass, "REF", "FLO REF", [session], live, now)
-    assert add.call_args_list[0].args[2][-1]["sum"] == pytest.approx(6.0)
-    with patch("homeassistant.components.recorder.statistics.async_add_external_statistics") as add:
-        assert history.write_live_session(hass, "REF", "FLO REF", [], {"energyTransferredWh": 1}, now) == 0
-    add.assert_not_called()
+def test_num_and_bad_profile_hours() -> None:
+    assert history._num(True) is None
+    assert history._num("2.5") == 2.5
+    sessions = [{"startDate": "2026-12-16T10:00:00Z", "endDate": "2026-12-16T12:00:00Z", "energyTransferredWh": 2000}]
+    key = history.session_key(history._parse("2026-12-16T10:00:00Z"))
+    profiles = {key: {"not a date": 0.5, "2026-12-16T11:00:00+00:00": 1.5}}
+    energy, _, _ = history.hourly_buckets(sessions, profiles=profiles)
+    assert energy == {datetime(2026, 12, 16, 11, tzinfo=UTC): pytest.approx(1.5)}

@@ -296,3 +296,47 @@ async def test_session_history_stays_on_flo(client: FloApi, aioclient_mock: Aioh
     sessions, _ = await client.async_get_session_history(UID)
     assert sessions == [{"id": 1}]
     assert [str(c[1]) for c in aioclient_mock.mock_calls] == [first]
+
+
+@pytest.mark.parametrize("body", [{"text": ""}, {"text": "<html>oops</html>"}, {"json": []}])
+async def test_odd_replies_are_connection_errors(client: FloApi, aioclient_mock: AiohttpClientMocker, body) -> None:
+    """An empty or non-JSON 200 reply is a connection problem, not a crash."""
+    client._access_token, client._expires_at = "t", float("inf")
+    client.retry_delays = ()
+    aioclient_mock.get(HOMESTATION_URL, **body)
+    with pytest.raises(FloConnectionError, match="home stations"):
+        await client.async_get_home_stations()
+
+
+@pytest.mark.parametrize("body", [{"text": ""}, {"text": "oops"}])
+async def test_odd_session_replies(client: FloApi, aioclient_mock: AiohttpClientMocker, body) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    client.retry_delays = ()
+    aioclient_mock.get(SESSIONS_URL, **body)
+    with pytest.raises(FloConnectionError, match="sessions"):
+        await client.async_get_sessions()
+
+
+async def test_odd_history_reply(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    client.retry_delays = ()
+    aioclient_mock.get(f"{BASE_URL}/v3.1/homestation/chargingstation/{UID}/session/history", text="")
+    with pytest.raises(FloConnectionError, match="history"):
+        await client.async_get_session_history(UID)
+
+
+async def test_history_page_cap_is_logged(client: FloApi, aioclient_mock: AiohttpClientMocker, caplog) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    first = f"{BASE_URL}/v3.1/homestation/chargingstation/{UID}/session/history"
+    aioclient_mock.get(first, json={"sessions": [{"id": 1}], "nextLink": "/v3.1/page2"})
+    sessions, _ = await client.async_get_session_history(UID, max_pages=1)
+    assert sessions == [{"id": 1}]
+    assert "more than 1 pages" in caplog.text
+
+
+async def test_command_error_keeps_status(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    aioclient_mock.put(f"{BASE_URL}/v3.1/homestation/{UID}/configuration", status=400)
+    with pytest.raises(FloCommandError) as err:
+        await client.async_set_configuration(UID, {})
+    assert err.value.status == 400
