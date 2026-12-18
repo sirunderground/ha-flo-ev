@@ -308,27 +308,139 @@ async def test_energy_rate_sensor(hass: HomeAssistant, setup_integration) -> Non
     assert rate.attributes["state_class"] == "measurement"
 
 
+REG = {"rate": 0.078, "currency": "CAD"}
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ({"activeTariffType": "Regional", "customFlatRate": 0.2, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
-        # The active rate is missing: no value, not the regional rate FLO isn't using.
-        ({"activeTariffType": "CustomFlat", "customFlatRate": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (None, None)),
-        ({"activeTariffType": "CustomFlat", "customFlatRate": "0.1", "regionalTariff": {"currency": "CAD"}}, (0.1, "CAD")),
-        # A custom tariff type not seen yet: no value.
-        ({"activeTariffType": "CustomTimeOfUse", "customFlatRate": 0.2, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (None, None)),
-        # No currency anywhere: no value (it would have no unit).
-        ({"activeTariffType": "CustomFlat", "customFlatRate": 0.2}, (None, None)),
-        ({"activeTariffType": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
-        ({}, (None, None)),
-        (None, (None, None)),
-        ("oops", (None, None)),
+        # --- the active tariff decides which rate is shown
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.11142, "customFlatRateCurrency": "CAD", "regionalTariff": REG}, (0.11142, "CAD"), id="custom-flat"),
+        pytest.param({"activeTariffType": "Regional", "customFlatRate": 0.2, "regionalTariff": REG}, (0.078, "CAD"), id="regional-ignores-custom"),
+        pytest.param({"regionalTariff": REG}, (0.078, "CAD"), id="type-missing-regional"),
+        pytest.param({"activeTariffType": None, "regionalTariff": REG}, (0.078, "CAD"), id="type-none-regional"),
+        pytest.param({"activeTariffType": 3, "regionalTariff": REG}, (0.078, "CAD"), id="type-not-a-string-regional"),
+        pytest.param({"activeTariffType": "TimeOfUse", "regionalTariff": REG}, (0.078, "CAD"), id="unknown-non-custom-regional"),
+        pytest.param({"activeTariffType": "customflat", "customFlatRate": 0.2, "regionalTariff": REG}, (0.078, "CAD"), id="type-case-sensitive"),
+        pytest.param({"activeTariffType": "CustomTimeOfUse", "customFlatRate": 0.2, "regionalTariff": REG}, (None, None), id="unknown-custom-type"),
+        pytest.param({"activeTariffType": "Custom", "customFlatRate": 0.2, "regionalTariff": REG}, (None, None), id="bare-custom-type"),
+        # --- custom flat rate values
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": None, "regionalTariff": REG}, (None, None), id="custom-rate-none"),
+        pytest.param({"activeTariffType": "CustomFlat", "regionalTariff": REG}, (None, None), id="custom-rate-missing"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": "0.1", "regionalTariff": REG}, (0.1, "CAD"), id="custom-rate-numeric-string"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 12, "customFlatRateCurrency": "CAD"}, (12.0, "CAD"), id="custom-rate-int"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0, "customFlatRateCurrency": "CAD"}, (0.0, "CAD"), id="custom-rate-zero"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": "abc", "customFlatRateCurrency": "CAD"}, (None, None), id="custom-rate-text"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": True, "customFlatRateCurrency": "CAD"}, (None, None), id="custom-rate-bool"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": [0.1], "customFlatRateCurrency": "CAD"}, (None, None), id="custom-rate-list"),
+        # --- currency
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": "USD", "regionalTariff": REG}, (0.2, "USD"), id="custom-currency-wins"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "regionalTariff": REG}, (0.2, "CAD"), id="custom-currency-from-regional"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": "", "regionalTariff": REG}, (0.2, "CAD"), id="custom-currency-empty"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": " CAD "}, (0.2, "CAD"), id="currency-trimmed"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2}, (None, None), id="no-currency-anywhere"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": "  "}, (None, None), id="currency-blank"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": 124}, (None, None), id="currency-not-a-string"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": {"rate": 0.078}}, (None, None), id="regional-no-currency"),
+        # --- regional tariff values and shapes
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": {"currency": "CAD"}}, (None, None), id="regional-rate-missing"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": {"rate": "x", "currency": "CAD"}}, (None, None), id="regional-rate-text"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": {"rate": "0.08", "currency": "CAD"}}, (0.08, "CAD"), id="regional-rate-string"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": None}, (None, None), id="regional-null"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": [REG]}, (None, None), id="regional-is-a-list"),
+        pytest.param({"activeTariffType": "Regional", "regionalTariff": "CAD"}, (None, None), id="regional-is-a-string"),
+        pytest.param({"activeTariffType": "CustomFlat", "customFlatRate": 0.2, "customFlatRateCurrency": "CAD", "regionalTariff": [1]}, (0.2, "CAD"), id="custom-with-odd-regional"),
+        # --- the reply itself
+        pytest.param({}, (None, None), id="empty-dict"),
+        pytest.param(None, (None, None), id="none"),
+        pytest.param("oops", (None, None), id="string"),
+        pytest.param([REG], (None, None), id="list"),
+        pytest.param(42, (None, None), id="number"),
     ],
 )
 def test_energy_rate_variants(raw, expected) -> None:
     from custom_components.flo_ev.sensor import energy_rate
 
     assert energy_rate(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "state_value", "unit", "attributes"),
+    [
+        pytest.param(
+            {"activeTariffType": "Regional", "regionalTariff": [1]},
+            STATE_UNKNOWN, None, {"tariff_type": "Regional", "custom_flat_rate": None, "regional_rate": None},
+            id="odd-regional-does-not-crash",
+        ),
+        pytest.param(
+            {"activeTariffType": "CustomTimeOfUse", "customFlatRate": "0.2", "regionalTariff": REG},
+            STATE_UNKNOWN, None, {"tariff_type": "CustomTimeOfUse", "custom_flat_rate": 0.2, "regional_rate": 0.078},
+            id="unknown-custom-keeps-attributes",
+        ),
+        pytest.param("not json", STATE_UNKNOWN, None, None, id="non-dict-no-attributes"),
+        pytest.param(
+            {"activeTariffType": "Regional", "regionalTariff": {"rate": 0.0812, "currency": "CAD"}},
+            "0.0812", "CAD/kWh", {"tariff_type": "Regional", "custom_flat_rate": None, "regional_rate": 0.0812},
+            id="regional",
+        ),
+    ],
+)
+async def test_energy_rate_entity_states(hass: HomeAssistant, mock_api, config_entry, raw, state_value, unit, attributes) -> None:
+    mock_api.async_get_energy_rate.return_value = raw
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    rate = hass.states.get(f"sensor.{P}_energy_rate")
+    assert rate.state == state_value
+    assert rate.attributes.get("unit_of_measurement") == unit
+    for key in ("tariff_type", "custom_flat_rate", "regional_rate"):
+        assert rate.attributes.get(key) == (attributes or {}).get(key)
+    if attributes is None:
+        assert "tariff_type" not in rate.attributes
+
+
+async def test_energy_rate_history_and_rate_both_fail(hass: HomeAssistant, mock_api, config_entry, caplog) -> None:
+    from custom_components.flo_ev.api import FloConnectionError
+
+    mock_api.async_get_session_history.side_effect = FloConnectionError("history down")
+    mock_api.async_get_energy_rate.side_effect = FloConnectionError("rate down")
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_energy_rate") == STATE_UNKNOWN
+    assert "FLO history import failed" in caplog.text
+
+
+async def test_energy_rate_several_chargers(hass: HomeAssistant, setup_integration) -> None:
+    """One charger's rate failing doesn't stop the others; each keeps its own value."""
+    from custom_components.flo_ev import _async_refresh_energy_rates
+    from custom_components.flo_ev.api import FloCommandError
+
+    coordinator = setup_integration.runtime_data
+    stations = {"a": None, "b": None, "c": None}
+    coordinator.energy_rate["b"] = {"activeTariffType": "Regional", "old": True}
+
+    async def rate(uid: str):
+        if uid == "b":
+            raise FloCommandError("HTTP 500", 500)
+        return {"uid": uid}
+
+    coordinator.api.async_get_energy_rate.side_effect = rate
+    await _async_refresh_energy_rates(coordinator, stations)
+    assert coordinator.energy_rate == {
+        "a": {"uid": "a"},
+        "b": {"activeTariffType": "Regional", "old": True},  # last good value kept
+        "c": {"uid": "c"},
+    }
+
+
+async def test_diagnostics_station_without_rate(hass: HomeAssistant, mock_api, config_entry) -> None:
+    from custom_components.flo_ev.api import FloConnectionError
+    from custom_components.flo_ev.diagnostics import async_get_config_entry_diagnostics
+
+    mock_api.async_get_energy_rate.side_effect = FloConnectionError("down")
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    diag = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diag["stations"][0]["energy_rate"] is None
 
 
 async def test_energy_rate_unknown_without_data(hass: HomeAssistant, mock_api, config_entry) -> None:

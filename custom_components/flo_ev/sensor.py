@@ -34,6 +34,8 @@ PARALLEL_UPDATES = 0
 
 
 def _num(value: Any) -> float | None:
+    if isinstance(value, bool):  # True/False are not numbers here
+        return None
     try:
         return None if value is None else float(value)
     except (TypeError, ValueError):
@@ -220,6 +222,11 @@ class FloHistorySensor(FloEntity, SensorEntity):
         return round(value / 1000, 3) if self._is_energy else round(value, 2)
 
 
+def _regional(raw: dict[str, Any]) -> dict[str, Any]:
+    regional = raw.get("regionalTariff")
+    return regional if isinstance(regional, dict) else {}
+
+
 def energy_rate(raw: Any) -> tuple[float | None, str | None]:
     """(rate per kWh, currency) FLO uses for cost estimates, from GET energyRate.
 
@@ -230,7 +237,7 @@ def energy_rate(raw: Any) -> tuple[float | None, str | None]:
     """
     if not isinstance(raw, dict):
         return None, None
-    regional = raw.get("regionalTariff") or {}
+    regional = _regional(raw)
     tariff = raw.get("activeTariffType")
     if tariff == "CustomFlat":
         rate = _num(raw.get("customFlatRate"))
@@ -239,9 +246,9 @@ def energy_rate(raw: Any) -> tuple[float | None, str | None]:
         return None, None
     else:
         rate, currency = _num(regional.get("rate")), regional.get("currency")
-    if rate is None or not currency:
+    if rate is None or not isinstance(currency, str) or not currency.strip():
         return None, None
-    return rate, currency
+    return rate, currency.strip()
 
 
 class FloEnergyRateSensor(FloEntity, SensorEntity):
@@ -276,5 +283,5 @@ class FloEnergyRateSensor(FloEntity, SensorEntity):
         return {
             "tariff_type": raw.get("activeTariffType"),
             "custom_flat_rate": _num(raw.get("customFlatRate")),
-            "regional_rate": _num((raw.get("regionalTariff") or {}).get("rate")),
+            "regional_rate": _num(_regional(raw).get("rate")),
         }
