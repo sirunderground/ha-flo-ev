@@ -48,6 +48,18 @@ def is_charging(d: FloStationData) -> bool:
     )
 
 
+def is_drawing_power(d: FloStationData) -> bool:
+    """True only while the car is actually taking energy.
+
+    The charger keeps its status at "Charging" for the whole session, also while the
+    car is full or paused, when the session itself reports "NotCharging". So the
+    session state wins whenever a session is active.
+    """
+    if d.active and d.session:
+        return d.session.get("sessionState") == "Charging"
+    return evse_status(d) == "Charging"
+
+
 def configurations(d: FloStationData) -> dict[str, Any]:
     return copy.deepcopy(
         (d.station.get("stationPreferences") or {}).get("configurations") or {}

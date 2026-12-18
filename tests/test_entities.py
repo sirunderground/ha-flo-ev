@@ -232,6 +232,32 @@ async def test_plugged_in_not_charging(hass: HomeAssistant, mock_api, station, c
     assert setup_coordinator_interval(config_entry) == "fast"
 
 
+@pytest.mark.parametrize(
+    ("evse", "session_state", "charging", "session_switch"),
+    [
+        # Car full or paused: the charger still says "Charging", the session says otherwise.
+        ("Charging", "NotCharging", STATE_OFF, STATE_ON),
+        ("Charging", "SuspendedEV", STATE_OFF, STATE_ON),
+        ("Charging", "Charging", STATE_ON, STATE_ON),
+        # Session list not caught up yet: fall back to the charger's status.
+        ("Charging", None, STATE_ON, STATE_ON),
+    ],
+)
+async def test_charging_follows_session_state(
+    hass: HomeAssistant, mock_api, station, config_entry, evse, session_state, charging, session_switch
+) -> None:
+    """binary_sensor.charging is on only while the car draws power (seen live on an X3)."""
+    station["evse"]["status"] = evse
+    mock_api.async_get_sessions.return_value = (
+        [charging_session(sessionState=session_state, amperage=0)] if session_state else []
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, f"binary_sensor.{P}_charging") == charging
+    assert state(hass, f"switch.{P}_charging_session") == session_switch
+    assert state(hass, f"binary_sensor.{P}_vehicle_connected") == STATE_ON
+
+
 def setup_coordinator_interval(entry) -> str:
     from custom_components.flo_ev.const import FAST_UPDATE_INTERVAL
 

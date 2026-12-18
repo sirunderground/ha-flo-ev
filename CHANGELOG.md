@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.7
+- Fix: the **Charging** binary sensor is now on only while the car actually takes energy. The charger keeps its status at "Charging" for the whole session, even when the car is full or paused, so the sensor used to stay on for hours at 0 kW. It now follows the session state ("Charging" vs "NotCharging") whenever a session is active. The **Charging session** switch is unchanged: it stays on while a session is open.
+
 ## 0.4.6
 - The FLO password is now a masked password field in the setup, re-authentication and reconfigure dialogs, so browsers hide it and password managers recognize it. The email field is an email field.
 - **Security hardening:**
