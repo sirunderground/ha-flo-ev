@@ -224,16 +224,24 @@ def energy_rate(raw: Any) -> tuple[float | None, str | None]:
     """(rate per kWh, currency) FLO uses for cost estimates, from GET energyRate.
 
     activeTariffType says which rate is in use: "CustomFlat" for the rate entered in
-    the FLO app, otherwise the regional utility rate.
+    the FLO app, otherwise the regional utility rate. Another custom tariff type
+    (not seen yet) gives no value rather than a rate FLO isn't using, and so does a
+    rate without a currency (the unit would be missing).
     """
     if not isinstance(raw, dict):
         return None, None
     regional = raw.get("regionalTariff") or {}
-    if str(raw.get("activeTariffType") or "").startswith("Custom"):
+    tariff = raw.get("activeTariffType")
+    if tariff == "CustomFlat":
         rate = _num(raw.get("customFlatRate"))
-        if rate is not None:
-            return rate, raw.get("customFlatRateCurrency") or regional.get("currency")
-    return _num(regional.get("rate")), regional.get("currency")
+        currency = raw.get("customFlatRateCurrency") or regional.get("currency")
+    elif isinstance(tariff, str) and tariff.startswith("Custom"):
+        return None, None
+    else:
+        rate, currency = _num(regional.get("rate")), regional.get("currency")
+    if rate is None or not currency:
+        return None, None
+    return rate, currency
 
 
 class FloEnergyRateSensor(FloEntity, SensorEntity):

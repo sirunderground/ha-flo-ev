@@ -312,8 +312,14 @@ async def test_energy_rate_sensor(hass: HomeAssistant, setup_integration) -> Non
     ("raw", "expected"),
     [
         ({"activeTariffType": "Regional", "customFlatRate": 0.2, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
-        ({"activeTariffType": "CustomFlat", "customFlatRate": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
+        # The active rate is missing: no value, not the regional rate FLO isn't using.
+        ({"activeTariffType": "CustomFlat", "customFlatRate": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (None, None)),
         ({"activeTariffType": "CustomFlat", "customFlatRate": "0.1", "regionalTariff": {"currency": "CAD"}}, (0.1, "CAD")),
+        # A custom tariff type not seen yet: no value.
+        ({"activeTariffType": "CustomTimeOfUse", "customFlatRate": 0.2, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (None, None)),
+        # No currency anywhere: no value (it would have no unit).
+        ({"activeTariffType": "CustomFlat", "customFlatRate": 0.2}, (None, None)),
+        ({"activeTariffType": None, "regionalTariff": {"rate": 0.078, "currency": "CAD"}}, (0.078, "CAD")),
         ({}, (None, None)),
         (None, (None, None)),
         ("oops", (None, None)),
@@ -335,3 +341,39 @@ async def test_energy_rate_unknown_without_data(hass: HomeAssistant, mock_api, c
     assert rate.state == STATE_UNKNOWN
     assert "tariff_type" not in rate.attributes
     assert "unit_of_measurement" not in rate.attributes
+    # The history import still ran.
+    assert UID in config_entry.runtime_data.history
+
+
+async def test_energy_rate_fetched_when_history_fails(hass: HomeAssistant, mock_api, config_entry) -> None:
+    from custom_components.flo_ev.api import FloConnectionError
+
+    mock_api.async_get_session_history.side_effect = FloConnectionError("history down")
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert UID not in config_entry.runtime_data.history
+    assert float(state(hass, f"sensor.{P}_energy_rate")) == pytest.approx(0.11142)
+
+
+async def test_energy_rate_refresh_keeps_last_good_value(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    from custom_components.flo_ev.api import FloConnectionError
+
+    mock_api.async_get_energy_rate.side_effect = FloConnectionError("down")
+    await hass.services.async_call("flo_ev", "import_history", {}, blocking=True)
+    assert float(state(hass, f"sensor.{P}_energy_rate")) == pytest.approx(0.11142)
+
+    mock_api.async_get_energy_rate.side_effect = None
+    mock_api.async_get_energy_rate.return_value = {"activeTariffType": "Regional", "regionalTariff": {"rate": 0.0812, "currency": "CAD"}}
+    await hass.services.async_call("flo_ev", "import_history", {}, blocking=True)
+    rate = hass.states.get(f"sensor.{P}_energy_rate")
+    assert float(rate.state) == pytest.approx(0.0812)
+    assert rate.attributes["tariff_type"] == "Regional"
+
+
+async def test_energy_rate_dropped_for_removed_station(hass: HomeAssistant, setup_integration) -> None:
+    from custom_components.flo_ev import _async_refresh_energy_rates
+
+    coordinator = setup_integration.runtime_data
+    coordinator.energy_rate["gone"] = {"activeTariffType": "CustomFlat"}
+    await _async_refresh_energy_rates(coordinator, dict(coordinator.data.stations))
+    assert set(coordinator.energy_rate) == {UID}

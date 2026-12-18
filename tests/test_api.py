@@ -346,3 +346,7 @@ async def test_energy_rate(client: FloApi, aioclient_mock: AiohttpClientMocker) 
     client._access_token, client._expires_at = "t", float("inf")
     aioclient_mock.get(f"{BASE_URL}/v3.1/homestation/{UID}/energyRate", json={"activeTariffType": "CustomFlat"})
     assert await client.async_get_energy_rate(UID) == {"activeTariffType": "CustomFlat"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{BASE_URL}/v3.1/homestation/{UID}/energyRate", status=404)
+    with pytest.raises(FloCommandError, match="404"):
+        await client.async_get_energy_rate(UID)

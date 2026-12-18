@@ -37,10 +37,11 @@ async def async_get_config_entry_diagnostics(
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         # A list, not a dict keyed by station UID: keys are never redacted.
         "stations": async_redact_data(
-            [asdict(s) for s in data.stations.values()], TO_REDACT
+            [
+                {**asdict(s), "energy_rate": entry.runtime_data.energy_rate.get(uid)}
+                for uid, s in data.stations.items()
+            ],
+            TO_REDACT,
         ),
         "raw_sessions": async_redact_data(data.raw_sessions[:5], TO_REDACT),
-        "energy_rate": async_redact_data(
-            list(entry.runtime_data.energy_rate.values()), TO_REDACT
-        ),
     }

@@ -23,6 +23,7 @@ It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). N
 | Last update | sensor | Last time FLO heard from the charger (diagnostic) |
 | Online / Vehicle connected / Charging | binary_sensor | |
 | Energy / Cost – last 31 days, last 12 months | sensor | From FLO's charging history summary |
+| Energy rate | sensor (currency/kWh) | Rate FLO uses for cost estimates: your own flat rate from the FLO app, or the regional utility rate. Read-only |
 
 ### Controls
 | Entity | Type | What it does |

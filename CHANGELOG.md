@@ -1,7 +1,14 @@
 # Changelog
 
+## 0.5.0
+New feature release (0.4.9 added a feature and should have been 0.5.0; this release follows semantic versioning).
+- **Energy rate** sensor (introduced in 0.4.9): the electricity rate FLO uses to estimate charging costs, in currency/kWh, with the tariff type, your custom flat rate and the regional rate as attributes. Now listed in the README.
+- The rate is fetched in its own step after the history import, so it updates even when the history import fails, and a slow rate call no longer delays the history. The last good value is kept when FLO doesn't answer, and rates of chargers removed from the account are dropped.
+- The rate shows no value, instead of a misleading one, when the active custom rate is missing, when FLO reports a custom tariff type other than a flat rate, or when no currency is given.
+- Diagnostics show each charger's rate next to that charger.
+
 ## 0.4.9
-- New **Energy rate** sensor: the electricity rate FLO uses to estimate charging costs, in currency/kWh. It shows your own flat rate when you set one in the FLO app, otherwise your utility's regional rate; both are attributes, with the tariff type. It refreshes every 6 hours and after each session, and can be used as the charger's price entity in the Energy dashboard. The rate can't be changed from Home Assistant yet.
+- New **Energy rate** sensor: the electricity rate FLO uses to estimate charging costs, in currency/kWh. It shows your own flat rate when you set one in the FLO app, otherwise your utility's regional rate; both are attributes, with the tariff type. It refreshes every 6 hours and after each session. The rate can't be changed from Home Assistant yet.
 - Diagnostics include FLO's energy rate reply.
 
 ## 0.4.8

@@ -70,24 +70,40 @@ async def _async_import_all(
 ) -> dict[str, dict[str, Any]]:
     """Import history for every station of one entry; store results on the coordinator."""
     results: dict[str, dict[str, Any]] = {}
-    for uid, st in coordinator.data.stations.items():
-        ref, name = _ref_and_name(uid, st)
-        results[ref] = await async_import_history(
-            hass,
-            coordinator.api,
-            coordinator.store,
-            uid,
-            ref,
-            name,
-            power_kw=charging_power_kw(st),
-        )
-        coordinator.history[uid] = results[ref]
+    stations = dict(coordinator.data.stations)
+    try:
+        for uid, st in stations.items():
+            ref, name = _ref_and_name(uid, st)
+            results[ref] = await async_import_history(
+                hass,
+                coordinator.api,
+                coordinator.store,
+                uid,
+                ref,
+                name,
+                power_kw=charging_power_kw(st),
+            )
+            coordinator.history[uid] = results[ref]
+    finally:
+        # The rates are fetched even when a history import fails, after it, so a
+        # slow rate call never delays the history.
+        await _async_refresh_energy_rates(coordinator, stations)
+        coordinator.async_update_listeners()
+    return results
+
+
+async def _async_refresh_energy_rates(
+    coordinator: FloCoordinator, stations: dict[str, FloStationData]
+) -> None:
+    """Fetch FLO's electricity rate per station; keep the last good one on failure."""
+    for uid in list(coordinator.energy_rate):
+        if uid not in stations:
+            del coordinator.energy_rate[uid]
+    for uid in stations:
         try:
             coordinator.energy_rate[uid] = await coordinator.api.async_get_energy_rate(uid)
         except FloError as err:
-            _LOGGER.debug("FLO energy rate unavailable: %s", err)
-    coordinator.async_update_listeners()
-    return results
+            _LOGGER.debug("FLO energy rate unavailable for %s: %s", uid[:8], err)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
