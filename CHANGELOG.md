@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+- **Set the energy rate from Home Assistant**, as in the FLO app's Energy cost screen:
+  - **Cost calculation** (select): *Custom rate*, *Regional rate* or *Off*.
+  - **Custom energy rate** (number, currency/kWh, 0.00001 to 10): your own rate; setting it also selects *Custom rate*.
+  - Past sessions keep their cost: FLO is never asked to recalculate them from Home Assistant.
+  - Before changing the mode, the rate is read fresh from FLO and your custom rate is sent along, as the app does, so a rate changed in the app since the last read is kept. Nothing is sent if FLO's current rate can't be read.
+  - The new value shows right away from FLO's reply (or a fresh read). If the connection drops during the change, the rate is read back before reporting a failure, since FLO may have applied it.
+- The rate read every 6 hours no longer puts an old value back over a change saved meanwhile, and replies without rate data are ignored.
+- A rejected FLO login during a command now starts re-authentication.
+- The **Energy rate** sensor shows no value when cost calculation is off.
+- Fix: an unexpected `regionalTariff` format no longer breaks the Energy rate sensor, and true/false values are no longer read as 1 or 0 in number readings.
+
 ## 0.5.0
 New feature release (0.4.9 added a feature and should have been 0.5.0; this release follows semantic versioning).
 - **Energy rate** sensor (introduced in 0.4.9): the electricity rate FLO uses to estimate charging costs, in currency/kWh, with the tariff type, your custom flat rate and the regional rate as attributes. Now listed in the README.

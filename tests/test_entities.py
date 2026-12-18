@@ -359,7 +359,7 @@ REG = {"rate": 0.078, "currency": "CAD"}
     ],
 )
 def test_energy_rate_variants(raw, expected) -> None:
-    from custom_components.flo_ev.sensor import energy_rate
+    from custom_components.flo_ev.helpers import energy_rate
 
     assert energy_rate(raw) == expected
 
@@ -421,14 +421,14 @@ async def test_energy_rate_several_chargers(hass: HomeAssistant, setup_integrati
     async def rate(uid: str):
         if uid == "b":
             raise FloCommandError("HTTP 500", 500)
-        return {"uid": uid}
+        return {"activeTariffType": "CustomFlat", "uid": uid}
 
     coordinator.api.async_get_energy_rate.side_effect = rate
     await _async_refresh_energy_rates(coordinator, stations)
     assert coordinator.energy_rate == {
-        "a": {"uid": "a"},
+        "a": {"activeTariffType": "CustomFlat", "uid": "a"},
         "b": {"activeTariffType": "Regional", "old": True},  # last good value kept
-        "c": {"uid": "c"},
+        "c": {"activeTariffType": "CustomFlat", "uid": "c"},
     }
 
 
@@ -489,3 +489,23 @@ async def test_energy_rate_dropped_for_removed_station(hass: HomeAssistant, setu
     coordinator.energy_rate["gone"] = {"activeTariffType": "CustomFlat"}
     await _async_refresh_energy_rates(coordinator, dict(coordinator.data.stations))
     assert set(coordinator.energy_rate) == {UID}
+
+
+async def test_boolean_reading_is_not_a_number(hass: HomeAssistant, mock_api, config_entry) -> None:
+    """A true/false where a number is expected shows unknown, not 1 or 0."""
+    mock_api.async_get_sessions.return_value = [charging_session(amperage=True, voltage=False)]
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, f"sensor.{P}_current") == STATE_UNKNOWN
+    assert state(hass, f"sensor.{P}_voltage") == STATE_UNKNOWN
+
+
+
+async def test_command_with_rejected_login_starts_reauth(hass: HomeAssistant, mock_api, setup_integration) -> None:
+    from custom_components.flo_ev.api import FloAuthError
+
+    mock_api.async_stop_session.side_effect = FloAuthError("expired")
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "switch", "turn_off", f"switch.{P}_charging_session")
+    await hass.async_block_till_done()
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]

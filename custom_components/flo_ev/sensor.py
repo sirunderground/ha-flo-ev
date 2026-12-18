@@ -28,18 +28,10 @@ from homeassistant.util import dt as dt_util
 from . import FloConfigEntry
 from .coordinator import FloCoordinator, FloStationData
 from .entity import FloEntity, async_setup_station_entities
+from .helpers import energy_rate, num as _num, regional_tariff
 
 # Read-only: all data comes from the coordinator.
 PARALLEL_UPDATES = 0
-
-
-def _num(value: Any) -> float | None:
-    if isinstance(value, bool):  # True/False are not numbers here
-        return None
-    try:
-        return None if value is None else float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _active(d: FloStationData, *keys: str) -> float | None:
@@ -222,35 +214,6 @@ class FloHistorySensor(FloEntity, SensorEntity):
         return round(value / 1000, 3) if self._is_energy else round(value, 2)
 
 
-def _regional(raw: dict[str, Any]) -> dict[str, Any]:
-    regional = raw.get("regionalTariff")
-    return regional if isinstance(regional, dict) else {}
-
-
-def energy_rate(raw: Any) -> tuple[float | None, str | None]:
-    """(rate per kWh, currency) FLO uses for cost estimates, from GET energyRate.
-
-    activeTariffType says which rate is in use: "CustomFlat" for the rate entered in
-    the FLO app, otherwise the regional utility rate. Another custom tariff type
-    (not seen yet) gives no value rather than a rate FLO isn't using, and so does a
-    rate without a currency (the unit would be missing).
-    """
-    if not isinstance(raw, dict):
-        return None, None
-    regional = _regional(raw)
-    tariff = raw.get("activeTariffType")
-    if tariff == "CustomFlat":
-        rate = _num(raw.get("customFlatRate"))
-        currency = raw.get("customFlatRateCurrency") or regional.get("currency")
-    elif isinstance(tariff, str) and tariff.startswith("Custom"):
-        return None, None
-    else:
-        rate, currency = _num(regional.get("rate")), regional.get("currency")
-    if rate is None or not isinstance(currency, str) or not currency.strip():
-        return None, None
-    return rate, currency.strip()
-
-
 class FloEnergyRateSensor(FloEntity, SensorEntity):
     """Electricity rate FLO uses to estimate charging costs (refreshed every 6 hours).
 
@@ -283,5 +246,5 @@ class FloEnergyRateSensor(FloEntity, SensorEntity):
         return {
             "tariff_type": raw.get("activeTariffType"),
             "custom_flat_rate": _num(raw.get("customFlatRate")),
-            "regional_rate": _num(_regional(raw).get("rate")),
+            "regional_rate": _num(regional_tariff(raw).get("rate")),
         }

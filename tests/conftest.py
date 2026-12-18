@@ -86,6 +86,7 @@ def mock_api(station: dict[str, Any]):
     api.async_set_configuration = AsyncMock()
     api.async_get_session_history = AsyncMock(return_value=([], {}))
     api.async_get_energy_rate = AsyncMock(return_value=ENERGY_RATE)
+    api.async_set_energy_rate = AsyncMock(return_value=None)
     api.async_get_month_summary = AsyncMock(return_value={})
     with (
         patch("custom_components.flo_ev.FloApi", return_value=api) as api_cls,

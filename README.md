@@ -23,12 +23,14 @@ It talks **directly to the FLO cloud** (the same API the FLO mobile app uses). N
 | Last update | sensor | Last time FLO heard from the charger (diagnostic) |
 | Online / Vehicle connected / Charging | binary_sensor | |
 | Energy / Cost – last 31 days, last 12 months | sensor | From FLO's charging history summary |
-| Energy rate | sensor (currency/kWh) | Rate FLO uses for cost estimates: your own flat rate from the FLO app, or the regional utility rate. Read-only |
+| Energy rate | sensor (currency/kWh) | Rate FLO uses for cost estimates: your own flat rate, or the regional utility rate. No value when cost calculation is off |
 
 ### Controls
 | Entity | Type | What it does |
 |---|---|---|
 | Charging session | switch | **On** starts a charging session, **Off** stops it. A vehicle must be plugged in. |
+| Cost calculation | select | How FLO estimates charging costs, as in the app: **Custom rate**, **Regional rate** or **Off**. Past sessions keep their cost. |
+| Custom energy rate | number (currency/kWh) | Your own electricity rate. Setting it also selects **Custom rate**. Past sessions keep their cost. |
 | Charging schedule | switch | Turns the FLO charging schedule on or off |
 | Current limit | number (6 A – connector max) | Sets the amps of every charging period in the schedule. Paused periods (0 A) stay paused. **Only takes effect while the schedule is on.** |
 | Charge now | button | Ignores the schedule for the current session (same as "charge now" in the app) |

@@ -31,7 +31,8 @@ Restriction values: `NoRestriction`, `PowerRestrictionSchedule`, `DemandResponse
 ## Read-only extras
 - `GET v3.1/homestation/chargingstation/{uid}/session/summary`: one-month energy summary
 - `GET v3.1/homestation/chargingstation/{uid}/session/history`: session history
-- `GET v3.1/homestation/{uid}/energyRate`: electricity rate used for cost estimates. Reply: `{"activeTariffType": "CustomFlat", "customFlatRate": 0.11142, "customFlatRateCurrency": "CAD", "regionalTariff": {"regionalTariffUid", "country", "province", "rate": 0.078, "currency": "CAD"}}`. No call to change the rate is known yet.
+- `GET v3.1/homestation/{uid}/energyRate`: electricity rate used for cost estimates. Reply: `{"activeTariffType": "CustomFlat", "customFlatRate": 0.11142, "customFlatRateCurrency": "CAD", "regionalTariff": {"regionalTariffUid", "country", "province", "rate": 0.078, "currency": "CAD"}}`. `activeTariffType` is `CustomFlat`, `RegionalFlat` or `Off`.
+- `POST v3.1/homestation/{uid}/energyRate`: set the rate, as the app's Energy cost screen does. Body `{"tariffType": "CustomFlat" | "RegionalFlat" | "Off", "customFlatRate": 0.11142 | null, "backfillSessionsCost": bool}`; the reply has the same shape as the GET. `backfillSessionsCost: true` is the app's "Apply changes to previous charging sessions?" (FLO recalculates past session costs). From the app's code (v3.8.70, `EnergyCostUpdate`, `EnergyCostType`).
 - `GET v3.1/homestation/{uid}/warranty`
 - `POST v3.1/homestation/power-sharing`, `DELETE v3.1/homestation/{uid}/power-sharing`: power sharing between chargers
 

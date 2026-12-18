@@ -116,6 +116,9 @@
     "number": {
       "current_limit": {
         "name": "Limite de courant"
+      },
+      "custom_energy_rate": {
+        "name": "Tarif d'électricité personnalisé"
       }
     },
     "button": {
@@ -126,6 +129,16 @@
     "lock": {
       "access": {
         "name": "Accès"
+      }
+    },
+    "select": {
+      "cost_calculation": {
+        "name": "Calcul du coût",
+        "state": {
+          "custom": "Tarif personnalisé",
+          "regional": "Tarif régional",
+          "off": "Désactivé"
+        }
       }
     }
   },
@@ -156,6 +169,15 @@
     },
     "history_import_failed": {
       "message": "L'importation de l'historique FLO a échoué : {error}"
+    },
+    "no_custom_rate": {
+      "message": "Aucun tarif personnalisé n'est encore défini chez FLO. Définissez d'abord le tarif d'électricité personnalisé."
+    },
+    "invalid_rate": {
+      "message": "Le tarif doit être entre 0,00001 et 10 par kWh."
+    },
+    "rate_unavailable": {
+      "message": "Le tarif d'électricité actuel n'a pas pu être lu chez FLO, donc rien n'a été changé. Réessayez dans un moment."
     }
   },
   "issues": {

@@ -116,6 +116,9 @@
     "number": {
       "current_limit": {
         "name": "Current limit"
+      },
+      "custom_energy_rate": {
+        "name": "Custom energy rate"
       }
     },
     "button": {
@@ -126,6 +129,16 @@
     "lock": {
       "access": {
         "name": "Access"
+      }
+    },
+    "select": {
+      "cost_calculation": {
+        "name": "Cost calculation",
+        "state": {
+          "custom": "Custom rate",
+          "regional": "Regional rate",
+          "off": "Off"
+        }
       }
     }
   },
@@ -156,6 +169,15 @@
     },
     "history_import_failed": {
       "message": "FLO history import failed: {error}"
+    },
+    "no_custom_rate": {
+      "message": "No custom rate is set at FLO yet. Set the Custom energy rate first."
+    },
+    "invalid_rate": {
+      "message": "The rate must be between 0.00001 and 10 per kWh."
+    },
+    "rate_unavailable": {
+      "message": "FLO's current energy rate couldn't be read, so nothing was changed. Try again in a moment."
     }
   },
   "issues": {

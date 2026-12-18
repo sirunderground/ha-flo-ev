@@ -106,3 +106,72 @@ def schedule_with_limit(d: FloStationData, amps: int) -> dict[str, Any] | None:
             period["powerOutput"] = amps
             changed = True
     return sched if changed else None
+
+
+# --------------------------------------------------------------- energy rate
+# activeTariffType values the FLO app knows (EnergyCostType in the app).
+TARIFF_CUSTOM = "CustomFlat"
+TARIFF_REGIONAL = "RegionalFlat"
+TARIFF_OFF = "Off"
+
+
+def num(value: Any) -> float | None:
+    if isinstance(value, bool):  # True/False are not numbers here
+        return None
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def regional_tariff(raw: dict[str, Any]) -> dict[str, Any]:
+    regional = raw.get("regionalTariff")
+    return regional if isinstance(regional, dict) else {}
+
+
+def energy_rate(raw: Any) -> tuple[float | None, str | None]:
+    """(rate per kWh, currency) FLO uses for cost estimates, from GET energyRate.
+
+    activeTariffType says which rate is in use: "CustomFlat" for the rate entered in
+    the FLO app, "Off" when cost calculation is turned off (no value), otherwise the
+    regional utility rate. Another custom tariff type
+    (not seen yet) gives no value rather than a rate FLO isn't using, and so does a
+    rate without a currency (the unit would be missing).
+    """
+    if not isinstance(raw, dict):
+        return None, None
+    regional = regional_tariff(raw)
+    tariff = raw.get("activeTariffType")
+    if tariff == TARIFF_CUSTOM:
+        rate = num(raw.get("customFlatRate"))
+        currency = raw.get("customFlatRateCurrency") or regional.get("currency")
+    elif tariff == TARIFF_OFF or (isinstance(tariff, str) and tariff.startswith("Custom")):
+        return None, None
+    else:
+        rate, currency = num(regional.get("rate")), regional.get("currency")
+    if rate is None or not isinstance(currency, str) or not currency.strip():
+        return None, None
+    return rate, currency.strip()
+
+
+def custom_flat_rate(raw: Any) -> float | None:
+    """The custom rate stored at FLO (kept even while another tariff is active)."""
+    if not isinstance(raw, dict):
+        return None
+    rate = num(raw.get("customFlatRate"))
+    return rate if rate is not None and rate > 0 else None
+
+
+def rate_currency(raw: Any) -> str | None:
+    """Currency of the rates, from the custom or the regional tariff."""
+    if not isinstance(raw, dict):
+        return None
+    for value in (raw.get("customFlatRateCurrency"), regional_tariff(raw).get("currency")):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def is_rate_reply(raw: Any) -> bool:
+    """True for a reply that really carries an energy rate (GET/POST energyRate)."""
+    return isinstance(raw, dict) and "activeTariffType" in raw

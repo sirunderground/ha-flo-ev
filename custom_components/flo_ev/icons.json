@@ -72,6 +72,9 @@
     "number": {
       "current_limit": {
         "default": "mdi:current-ac"
+      },
+      "custom_energy_rate": {
+        "default": "mdi:cash-edit"
       }
     },
     "button": {
@@ -84,6 +87,14 @@
         "default": "mdi:lock",
         "state": {
           "unlocked": "mdi:lock-open-variant"
+        }
+      }
+    },
+    "select": {
+      "cost_calculation": {
+        "default": "mdi:calculator-variant",
+        "state": {
+          "off": "mdi:calculator-variant-outline"
         }
       }
     }

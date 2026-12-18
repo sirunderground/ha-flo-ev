@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import FloError
+from .api import FloAuthError, FloConnectionError, FloError
 from .const import DOMAIN, MANUFACTURER
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from .coordinator import FloCoordinator, FloStationData
+from .helpers import custom_flat_rate, is_rate_reply
 
 
 class FloEntity(CoordinatorEntity[FloCoordinator]):
@@ -61,17 +62,78 @@ class FloEntity(CoordinatorEntity[FloCoordinator]):
         try:
             await coro
         except FloError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="command_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            raise self._command_error(err) from err
         self.coordinator.async_refresh_soon()
+
+    def _command_error(self, err: FloError) -> HomeAssistantError:
+        """Translated error for a failed command; a rejected login starts re-authentication."""
+        if isinstance(err, FloAuthError) and self.coordinator.config_entry is not None:
+            self.coordinator.config_entry.async_start_reauth(self.hass)
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={"error": str(err)},
+        )
+
+    async def _async_read_energy_rate(self) -> dict[str, Any] | None:
+        """FLO's current energy rate, or None if it can't be read."""
+        try:
+            reply = await self.coordinator.api.async_get_energy_rate(self.uid)
+        except FloError:
+            return None
+        return reply if is_rate_reply(reply) else None
+
+    async def _async_set_energy_rate(self, tariff_type: str, rate: float | None) -> None:
+        """Save the energy rate at FLO, past sessions untouched, then show the result.
+
+        The shown value comes from FLO's reply, or from a fresh read when the reply
+        carries no rate, or from what was sent when neither is available. A
+        connection error may hide a change FLO did apply, so the rate is read back
+        before reporting a failure.
+        """
+        coordinator = self.coordinator
+        uid = self.uid
+        writes = coordinator.energy_rate_writes
+        writes[uid] = writes.get(uid, 0) + 1
+        try:
+            reply = await coordinator.api.async_set_energy_rate(uid, tariff_type, rate, False)
+        except FloConnectionError as err:
+            current = await self._async_read_energy_rate()
+            if current is None or not _matches(current, tariff_type, rate):
+                raise self._command_error(err) from err
+            reply = current
+        except FloError as err:
+            raise self._command_error(err) from err
+        finally:
+            writes[uid] = writes.get(uid, 0) + 1
+        if not is_rate_reply(reply):
+            reply = await self._async_read_energy_rate()
+        if reply is None:
+            previous = coordinator.energy_rate.get(uid)
+            reply = {
+                **(previous if isinstance(previous, dict) else {}),
+                "activeTariffType": tariff_type,
+                "customFlatRate": rate,
+            }
+        coordinator.energy_rate[uid] = reply
+        coordinator.async_update_listeners()
+
+
+def _matches(raw: dict[str, Any], tariff_type: str, rate: float | None) -> bool:
+    """True if FLO's rate already is what was asked for."""
+    if raw.get("activeTariffType") != tariff_type:
+        return False
+    return rate is None or custom_flat_rate(raw) == rate
 
 
 def flo_error(key: str) -> HomeAssistantError:
     """Translated error raised by a control."""
     return HomeAssistantError(translation_domain=DOMAIN, translation_key=key)
+
+
+def flo_validation_error(key: str) -> ServiceValidationError:
+    """Translated error for a value the user can correct."""
+    return ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
 
 
 def async_setup_station_entities(

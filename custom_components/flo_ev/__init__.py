@@ -38,7 +38,7 @@ from .const import (
     SESSION_END_IMPORT_DELAYS,
 )
 from .coordinator import FloCoordinator, FloStationData
-from .helpers import charging_power_kw
+from .helpers import charging_power_kw, is_rate_reply
 from .history import SessionStore, async_import_history, write_live_session
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -48,6 +48,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.LOCK,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
@@ -100,10 +101,18 @@ async def _async_refresh_energy_rates(
         if uid not in stations:
             del coordinator.energy_rate[uid]
     for uid in stations:
+        writes = coordinator.energy_rate_writes.get(uid, 0)
         try:
-            coordinator.energy_rate[uid] = await coordinator.api.async_get_energy_rate(uid)
+            reply = await coordinator.api.async_get_energy_rate(uid)
         except FloError as err:
             _LOGGER.debug("FLO energy rate unavailable for %s: %s", uid[:8], err)
+            continue
+        if coordinator.energy_rate_writes.get(uid, 0) != writes:
+            continue  # a change was saved meanwhile: this reply may be older
+        if is_rate_reply(reply):
+            coordinator.energy_rate[uid] = reply
+        else:
+            _LOGGER.debug("Unexpected FLO energy rate reply for %s: %r", uid[:8], reply)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

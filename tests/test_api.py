@@ -229,7 +229,6 @@ def test_error_hierarchy() -> None:
     assert issubclass(FloAuthError, FloError)
 
 
-
 async def test_get_is_retried_after_network_error(client: FloApi) -> None:
     with (
         patch.object(client, "_request_once", side_effect=[FloConnectionError("dns"), FloConnectionError("v6"), [{"id": 1}]]) as once,
@@ -350,3 +349,34 @@ async def test_energy_rate(client: FloApi, aioclient_mock: AiohttpClientMocker) 
     aioclient_mock.get(f"{BASE_URL}/v3.1/homestation/{UID}/energyRate", status=404)
     with pytest.raises(FloCommandError, match="404"):
         await client.async_get_energy_rate(UID)
+
+
+async def test_set_energy_rate(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    """Same call as the FLO app: POST with tariffType, customFlatRate, backfillSessionsCost."""
+    client._access_token, client._expires_at = "t", float("inf")
+    url = f"{BASE_URL}/v3.1/homestation/{UID}/energyRate"
+    aioclient_mock.post(url, json={"activeTariffType": "Off"})
+    assert await client.async_set_energy_rate(UID, "Off", 0.11142) == {"activeTariffType": "Off"}
+    assert aioclient_mock.mock_calls[-1][2] == {"tariffType": "Off", "customFlatRate": 0.11142, "backfillSessionsCost": False}
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(url, text="")
+    assert await client.async_set_energy_rate(UID, "CustomFlat", None, True) is None
+    assert aioclient_mock.mock_calls[-1][2]["backfillSessionsCost"] is True
+    assert aioclient_mock.mock_calls[-1][2]["customFlatRate"] is None
+
+
+async def test_set_energy_rate_errors(client: FloApi, aioclient_mock: AiohttpClientMocker) -> None:
+    client._access_token, client._expires_at = "t", float("inf")
+    url = f"{BASE_URL}/v3.1/homestation/{UID}/energyRate"
+    aioclient_mock.post(url, status=400, text="bad rate")
+    with pytest.raises(FloCommandError) as err:
+        await client.async_set_energy_rate(UID, "CustomFlat", 0.1)
+    assert err.value.status == 400 and "bad rate" not in str(err.value)
+    assert len(aioclient_mock.mock_calls) == 1  # commands are never retried
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(url, exc=aiohttp.ClientConnectionError("down"))
+    with pytest.raises(FloConnectionError):
+        await client.async_set_energy_rate(UID, "CustomFlat", 0.1)
+    assert len(aioclient_mock.mock_calls) == 1

@@ -354,6 +354,29 @@ class FloApi:
         """The electricity rate FLO uses to estimate charging costs."""
         return await self._get(f"{BASE_URL}/v3.1/homestation/{uid}/energyRate")
 
+    async def async_set_energy_rate(
+        self,
+        uid: str,
+        tariff_type: str,
+        custom_flat_rate: float | None,
+        backfill_sessions_cost: bool = False,
+    ) -> Any:
+        """Set how FLO estimates charging costs, as the app does (POST energyRate).
+
+        `tariff_type` is "CustomFlat", "RegionalFlat" or "Off". With
+        `backfill_sessions_cost`, FLO also recalculates the cost of past sessions.
+        Returns FLO's reply (the new energy rate, same shape as GET).
+        """
+        return await self._request(
+            "POST",
+            f"{BASE_URL}/v3.1/homestation/{uid}/energyRate",
+            {
+                "tariffType": tariff_type,
+                "customFlatRate": custom_flat_rate,
+                "backfillSessionsCost": backfill_sessions_cost,
+            },
+        )
+
     async def async_get_home_stations(self) -> list[dict[str, Any]]:
         """Return the account's home stations (OCPI / v3.1 generation, e.g. X3, X6)."""
         data = await self._get(HOMESTATION_URL)

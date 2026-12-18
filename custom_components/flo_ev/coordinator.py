@@ -85,6 +85,9 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         self.history: dict[str, dict[str, Any]] = {}
         # FLO's electricity rate per station uid (refreshed with the history import).
         self.energy_rate: dict[str, Any] = {}
+        # Rate changes saved per station uid; a rate read that started before the
+        # latest change is dropped, so it can't put the old value back.
+        self.energy_rate_writes: dict[str, int] = {}
 
     async def _async_update_data(self) -> FloData:
         try:
