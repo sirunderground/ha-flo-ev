@@ -4,3 +4,4 @@ __pycache__/
 flo_test_output/
 *.json.local
 .env
+.coverage

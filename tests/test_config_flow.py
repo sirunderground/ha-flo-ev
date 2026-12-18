@@ -130,3 +130,25 @@ async def test_reconfigure_other_account(hass: HomeAssistant, mock_api, setup_in
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
+
+
+def _selector_type(result, key: str) -> str | None:
+    for field, validator in result["data_schema"].schema.items():
+        if field == key:
+            return validator.config.get("type")
+    return None
+
+
+async def test_password_fields_are_masked(
+    hass: HomeAssistant, mock_api, setup_integration: MockConfigEntry
+) -> None:
+    """The password is a password selector in the user, reauth and reconfigure forms."""
+    user = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    reauth = await setup_integration.start_reauth_flow(hass)
+    reconfigure = await setup_integration.start_reconfigure_flow(hass)
+    for result in (user, reauth, reconfigure):
+        assert _selector_type(result, CONF_PASSWORD) == "password"
+    for result in (user, reconfigure):
+        assert _selector_type(result, CONF_USERNAME) == "email"

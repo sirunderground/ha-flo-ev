@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.6
+- The FLO password is now a masked password field in the setup, re-authentication and reconfigure dialogs, so browsers hide it and password managers recognize it. The email field is an email field.
+
 ## 0.4.5
 - Fix: entities no longer flicker to *unavailable* on short network or DNS blips. Reads and token renewals are retried after 1 s and 3 s, and the last values are kept while FLO is unreachable for less than 5 minutes. Commands are never retried, so they can't be sent twice.
 - Timeouts are now handled as connection errors.
