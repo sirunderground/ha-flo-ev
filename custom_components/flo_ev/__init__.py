@@ -68,29 +68,38 @@ def _ref_and_name(uid: str, st: FloStationData) -> tuple[str, str]:
 
 async def _async_import_all(
     hass: HomeAssistant, coordinator: FloCoordinator
-) -> dict[str, dict[str, Any]]:
-    """Import history for every station of one entry; store results on the coordinator."""
+) -> tuple[dict[str, dict[str, Any]], dict[str, FloError]]:
+    """Import history for every station of one entry; store results on the coordinator.
+
+    Returns (results, errors) by station reference: a station that fails doesn't
+    stop the others.
+    """
     results: dict[str, dict[str, Any]] = {}
+    errors: dict[str, FloError] = {}
     stations = dict(coordinator.data.stations)
     try:
         for uid, st in stations.items():
             ref, name = _ref_and_name(uid, st)
-            results[ref] = await async_import_history(
-                hass,
-                coordinator.api,
-                coordinator.store,
-                uid,
-                ref,
-                name,
-                power_kw=charging_power_kw(st),
-            )
+            try:
+                results[ref] = await async_import_history(
+                    hass,
+                    coordinator.api,
+                    coordinator.store,
+                    uid,
+                    ref,
+                    name,
+                    power_kw=charging_power_kw(st),
+                )
+            except FloError as err:
+                errors[ref] = err
+                continue
             coordinator.history[uid] = results[ref]
     finally:
         # The rates are fetched even when a history import fails, after it, so a
         # slow rate call never delays the history.
         await _async_refresh_energy_rates(coordinator, stations)
         coordinator.async_update_listeners()
-    return results
+    return results, errors
 
 
 async def _async_refresh_energy_rates(
@@ -98,7 +107,7 @@ async def _async_refresh_energy_rates(
 ) -> None:
     """Fetch FLO's electricity rate per station; keep the last good one on failure."""
     for uid in list(coordinator.energy_rate):
-        if uid not in stations:
+        if coordinator.station_is_gone(uid):
             del coordinator.energy_rate[uid]
     for uid in stations:
         writes = coordinator.energy_rate_writes.get(uid, 0)
@@ -120,15 +129,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _handle(call: ServiceCall) -> ServiceResponse:
         out: dict[str, dict[str, Any]] = {}
+        failed: dict[str, FloError] = {}
         for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-            try:
-                out.update(await _async_import_all(hass, entry.runtime_data))
-            except FloError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="history_import_failed",
-                    translation_placeholders={"error": str(err)},
-                ) from err
+            results, errors = await _async_import_all(hass, entry.runtime_data)
+            out.update(results)
+            failed.update(errors)
+        if failed:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="history_import_failed",
+                translation_placeholders={
+                    "error": "; ".join(f"{ref}: {err}" for ref, err in failed.items())
+                },
+            ) from next(iter(failed.values()))
         return {
             ref: {k: v for k, v in r.items() if k != "summary"}
             for ref, r in out.items()
@@ -166,13 +179,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
     @callback
     def _remove_stale_devices() -> None:
         """Drop devices for chargers that are no longer on the FLO account."""
-        current = set(coordinator.data.stations)
-        if not current:  # never wipe everything because of an empty/odd response
-            return
         registry = dr.async_get(hass)
         for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
             uids = {i[1] for i in device.identifiers if i[0] == DOMAIN}
-            if uids and not uids & current:
+            for uid in uids:
+                # Known from before this start: count its missing polls from now on.
+                coordinator.missing_polls.setdefault(uid, 1)
+            if uids and all(coordinator.station_is_gone(uid) for uid in uids):
                 registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
 
     _remove_stale_devices()
@@ -181,10 +194,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _background_import(_now: datetime | None = None) -> None:
-        try:
-            await _async_import_all(hass, coordinator)
-        except FloError as err:
-            _LOGGER.warning("FLO history import failed: %s", err)
+        _, errors = await _async_import_all(hass, coordinator)
+        for ref, err in errors.items():
+            _LOGGER.warning("FLO history import failed for %s: %s", ref, err)
 
     entry.async_create_background_task(hass, _background_import(), "flo_ev history import")
     entry.async_on_unload(
@@ -223,7 +235,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
 
     @callback
     def _on_session_ended(event: Event[dict[str, Any]]) -> None:
-        if event.data.get("station_uid") not in coordinator.data.stations:
+        # Not coordinator.data: it is updated after the event, so it can still lack
+        # a charger that just came back.
+        if event.data.get("station_uid") not in coordinator.missing_polls:
             return
 
         @callback
@@ -248,7 +262,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: FloConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.store.async_close()
+    return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: FloConfigEntry) -> None:

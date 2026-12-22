@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -27,6 +26,8 @@ TO_REDACT = {
     "chargingStationId",
     "nickname",
 }
+# A session repeats the charger's internal ID in its station block.
+SESSION_TO_REDACT = TO_REDACT | {"station", "stationId"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -36,12 +37,16 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         # A list, not a dict keyed by station UID: keys are never redacted.
-        "stations": async_redact_data(
-            [
-                {**asdict(s), "energy_rate": entry.runtime_data.energy_rate.get(uid)}
-                for uid, s in data.stations.items()
-            ],
-            TO_REDACT,
-        ),
-        "raw_sessions": async_redact_data(data.raw_sessions[:5], TO_REDACT),
+        "stations": [
+            {
+                "station": async_redact_data(s.station, TO_REDACT),
+                "session": async_redact_data(s.session, SESSION_TO_REDACT),
+                "active": s.active,
+                "energy_rate": async_redact_data(
+                    entry.runtime_data.energy_rate.get(uid), TO_REDACT
+                ),
+            }
+            for uid, s in data.stations.items()
+        ],
+        "raw_sessions": async_redact_data(data.raw_sessions[:5], SESSION_TO_REDACT),
     }

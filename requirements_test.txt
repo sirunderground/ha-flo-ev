@@ -1,2 +1,6 @@
+# Install the versions Home Assistant itself supports, not the newest ones: unpinned
+# dependencies broke CI once. Keep this version equal to the homeassistant version
+# that pytest-homeassistant-custom-component requires.
+-c https://raw.githubusercontent.com/home-assistant/core/2026.10.4/homeassistant/package_constraints.txt
 pytest-homeassistant-custom-component==0.13.375
 mypy==1.19.1

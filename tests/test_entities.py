@@ -417,6 +417,7 @@ async def test_energy_rate_several_chargers(hass: HomeAssistant, setup_integrati
     coordinator = setup_integration.runtime_data
     stations = {"a": None, "b": None, "c": None}
     coordinator.energy_rate["b"] = {"activeTariffType": "Regional", "old": True}
+    coordinator.missing_polls[UID] = 99  # left the account
 
     async def rate(uid: str):
         if uid == "b":
@@ -484,9 +485,14 @@ async def test_energy_rate_refresh_keeps_last_good_value(hass: HomeAssistant, mo
 
 async def test_energy_rate_dropped_for_removed_station(hass: HomeAssistant, setup_integration) -> None:
     from custom_components.flo_ev import _async_refresh_energy_rates
+    from custom_components.flo_ev.const import MISSING_POLLS_BEFORE_REMOVAL
 
     coordinator = setup_integration.runtime_data
     coordinator.energy_rate["gone"] = {"activeTariffType": "CustomFlat"}
+    coordinator.missing_polls["gone"] = MISSING_POLLS_BEFORE_REMOVAL - 1
+    await _async_refresh_energy_rates(coordinator, dict(coordinator.data.stations))
+    assert set(coordinator.energy_rate) == {UID, "gone"}  # maybe only a brief absence
+    coordinator.missing_polls["gone"] += 1
     await _async_refresh_energy_rates(coordinator, dict(coordinator.data.stations))
     assert set(coordinator.energy_rate) == {UID}
 

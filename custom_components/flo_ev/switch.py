@@ -10,8 +10,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
 from .coordinator import FloCoordinator
-from .entity import FloEntity, async_setup_station_entities, flo_error
-from .helpers import evse_id, is_charging, schedule
+from .entity import FloEntity, async_setup_station_entities
+from .helpers import evse_id, is_charging, schedule, schedule_with_enabled
 
 # Send one command to FLO at a time.
 PARALLEL_UPDATES = 1
@@ -59,11 +59,9 @@ class FloScheduleSwitch(FloEntity, SwitchEntity):
         return None if sched is None else bool(sched.get("isEnabled"))
 
     async def _set(self, enabled: bool) -> None:
-        sched = schedule(self.data)
-        if sched is None:
-            raise flo_error("no_schedule")
-        sched["isEnabled"] = enabled
-        await self._async_command(self.coordinator.api.async_set_schedule(self.uid, sched))
+        await self._async_change_schedule(
+            lambda data: schedule_with_enabled(data, enabled), "no_schedule"
+        )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._set(True)

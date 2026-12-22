@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+import copy
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import logging
 from typing import Any
@@ -24,7 +27,9 @@ from .const import (
     EVENT_SESSION_ENDED,
     EVENT_SESSION_STARTED,
     FAST_UPDATE_INTERVAL,
+    MISSING_POLLS_BEFORE_REMOVAL,
     OFFLINE_ISSUE_AFTER,
+    SCHEDULE_SETTLE_TIME,
     STALE_DATA_TOLERANCE,
     UPDATE_INTERVAL,
 )
@@ -88,8 +93,14 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
         # Rate changes saved per station uid; a rate read that started before the
         # latest change is dropped, so it can't put the old value back.
         self.energy_rate_writes: dict[str, int] = {}
+        # Polls in a row without each known charger (0 = in the last reply).
+        self.missing_polls: dict[str, int] = {}
+        # One schedule change at a time per charger, each built on the last one sent.
+        self.schedule_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._schedule_sent: dict[str, tuple[dict[str, Any], datetime]] = {}
 
     async def _async_update_data(self) -> FloData:
+        started = dt_util.utcnow()
         try:
             stations = await self.api.async_get_home_stations()
             sessions = await self.api.async_get_sessions()
@@ -131,9 +142,46 @@ class FloCoordinator(DataUpdateCoordinator[FloData]):
             _LOGGER.debug("Polling interval -> %s", new_interval)
             self.update_interval = new_interval
 
+        self._count_missing_stations(data)
+        self._settle_schedules(data, started)
         self._fire_session_events(data)
         self._update_offline_issues(data)
         return data
+
+    def _count_missing_stations(self, data: FloData) -> None:
+        if not data.stations:  # never drop everything because of an empty/odd reply
+            return
+        for uid in self.missing_polls:
+            self.missing_polls[uid] += 1
+        self.missing_polls.update(dict.fromkeys(data.stations, 0))
+
+    def station_is_gone(self, uid: str) -> bool:
+        """True once a charger has been missing from FLO's replies for several polls."""
+        return self.missing_polls.get(uid, 0) >= MISSING_POLLS_BEFORE_REMOVAL
+
+    def schedule_sent(self, uid: str, schedule: dict[str, Any]) -> None:
+        """Remember a schedule FLO accepted; polls can show the old one for a while."""
+        self._schedule_sent[uid] = (copy.deepcopy(schedule), dt_util.utcnow())
+
+    def with_latest_schedule(self, uid: str, st: FloStationData) -> FloStationData:
+        """`st` with the schedule to build the next change on."""
+        if uid not in self._schedule_sent:
+            return st
+        return replace(st, station={**st.station, "schedule": self._schedule_sent[uid][0]})
+
+    def _settle_schedules(self, data: FloData, started: datetime) -> None:
+        """Forget a sent schedule once FLO reports it, or had time to.
+
+        Decided at each successful poll, not when the next change is made: a change
+        made in the FLO app after that must win, and data kept from before the change
+        while FLO is unreachable must not.
+        """
+        for uid, st in data.stations.items():
+            if uid not in self._schedule_sent:
+                continue
+            sent, when = self._schedule_sent[uid]
+            if st.station.get("schedule") == sent or started - when >= SCHEDULE_SETTLE_TIME:
+                del self._schedule_sent[uid]
 
     def _fire_session_events(self, data: FloData) -> None:
         """Fire flo_ev_session_started / flo_ev_session_ended on state changes.

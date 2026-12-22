@@ -13,6 +13,14 @@ FAST_UPDATE_INTERVAL = timedelta(seconds=20)  # while plugged in / charging
 # Session states reported by FLO while a vehicle is plugged in.
 ACTIVE_SESSION_STATES = {"Charging", "NotCharging", "SuspendedEV", "SuspendedEVSE"}
 
+# Polls in a row without a charger before its device is removed: a single incomplete
+# reply from FLO must not delete it.
+MISSING_POLLS_BEFORE_REMOVAL = 5
+
+# After a schedule change, the next change builds on what was sent, until FLO reports
+# it or a poll made at least this long after the change shows something else.
+SCHEDULE_SETTLE_TIME = timedelta(seconds=60)
+
 # Events fired on the Home Assistant bus.
 EVENT_SESSION_STARTED = "flo_ev_session_started"
 EVENT_SESSION_ENDED = "flo_ev_session_ended"

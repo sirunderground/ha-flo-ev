@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import FloConfigEntry
 from .coordinator import FloCoordinator
-from .entity import FloEntity, async_setup_station_entities, flo_error, flo_validation_error
+from .entity import FloEntity, async_setup_station_entities, flo_validation_error
 from .helpers import (
     MIN_AMPS,
     TARIFF_CUSTOM,
@@ -68,10 +68,9 @@ class FloCurrentLimit(FloEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         amps = max(MIN_AMPS, min(int(round(value)), max_amps(self.data)))
-        sched = schedule_with_limit(self.data, amps)
-        if sched is None:
-            raise flo_error("no_charging_period")
-        await self._async_command(self.coordinator.api.async_set_schedule(self.uid, sched))
+        await self._async_change_schedule(
+            lambda data: schedule_with_limit(data, amps), "no_charging_period"
+        )
 
 
 class FloCustomEnergyRate(FloEntity, NumberEntity):

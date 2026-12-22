@@ -37,6 +37,13 @@ STORE_VERSION = 1
 PROFILE_MIN_SHARE = 0.9
 # A live-only session is dropped once a session in FLO's history covers its start.
 MATCH_SLACK = timedelta(minutes=2)
+# A session first seen this soon after its start is recorded in full: the charger is
+# polled every minute, so the car often has some energy at the first poll already.
+FIRST_SEEN_GRACE = timedelta(minutes=3)
+# Longest time the store stays unwritten after a change (seconds). After a crash, the
+# next poll adds the energy delivered since the last write; only a session not written
+# at all yet falls back to the estimate.
+SAVE_DELAY = 300
 
 
 def _parse(value: Any) -> datetime | None:
@@ -202,12 +209,25 @@ class SessionStore:
             hass, STORE_VERSION, f"flo_ev.{entry_id}.sessions"
         )
         self._data: dict[str, Any] = {}
+        self._save_pending = False
+        self._closed = False
 
     async def async_load(self) -> None:
         self._data = await self._store.async_load() or {}
 
     async def async_remove(self) -> None:
         await self._store.async_remove()
+
+    async def async_close(self) -> None:
+        """Write what is pending, then never write again.
+
+        Called when the config entry unloads: a late write from this store would
+        overwrite the file of the one that replaces it, or recreate a deleted file.
+        """
+        self._closed = True
+        if self._save_pending:
+            self._save_pending = False
+            await self._store.async_save(self._data)
 
     def _station(self, ref: str) -> dict[str, Any]:
         return cast(
@@ -216,7 +236,16 @@ class SessionStore:
         )
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: self._data, 30)
+        # Home Assistant postpones a delayed save each time it is asked for again, and
+        # a charge changes the store every 20 s: ask only once until it's written.
+        if self._closed or self._save_pending:
+            return
+        self._save_pending = True
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    def _data_to_save(self) -> dict[str, Any]:
+        self._save_pending = False
+        return self._data
 
     def sessions(self, ref: str) -> list[dict[str, Any]]:
         return list(self._station(ref)["sessions"].values())
@@ -286,8 +315,9 @@ class SessionStore:
         )
         last_wh, last_seen = profile["last_wh"], _parse(profile["last_seen"])
         if last_wh is None:
-            if wh > 0:  # first seen mid-session: the earlier hours are unknown
-                profile["partial"] = True
+            if wh > 0:
+                # First seen mid-session: the earlier hours are unknown.
+                profile["partial"] = now - start > FIRST_SEEN_GRACE
                 _spread(profile["hours"], start, now, wh / 1000)
         elif wh > last_wh:
             _spread(profile["hours"], max(last_seen or start, start), now, (wh - last_wh) / 1000)

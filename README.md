@@ -130,6 +130,7 @@ Past charging sessions (energy and cost) are imported into Home Assistant's long
 | FLO public or commercial stations | ❌ Not supported |
 
 ## Requirements and limitations
+- Home Assistant **2025.11** or newer.
 - A FLO account with a FLO **home** charger on FLO's newer platform. Tested on the **FLO Home X3** (firmware 3.2.4). Older X5 units on the "legacy" API aren't supported yet.
 - **Cloud only.** The charger has no local API, so the integration needs internet access and FLO's servers. If FLO is unreachable, entities become unavailable and come back on their own.
 - **Unofficial API.** FLO doesn't document it and can change it at any time. The controls are confirmed on an X3, not yet on other models.
@@ -158,7 +159,7 @@ The integration has no other options.
 
 The password is stored in the config entry so the integration can log in again when the refresh token expires. If your password changes, Home Assistant asks you to re-authenticate. You can also change the email or password at any time with **⋮ → Reconfigure** on the integration.
 
-Chargers added to your FLO account later appear on their own. Chargers removed from the account have their device removed.
+Chargers added to your FLO account later appear on their own. A charger removed from the account has its device removed after 5 updates in a row without it (a few minutes). If it was the account's only charger, delete the integration instead.
 
 ## How data is updated
 - The FLO cloud is polled every **60 seconds**, or every **20 seconds** while a vehicle is plugged in or charging.

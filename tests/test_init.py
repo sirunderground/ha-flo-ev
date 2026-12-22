@@ -27,6 +27,7 @@ from custom_components.flo_ev.const import (
     EVENT_SESSION_ENDED,
     EVENT_SESSION_STARTED,
     FAST_UPDATE_INTERVAL,
+    MISSING_POLLS_BEFORE_REMOVAL,
     UPDATE_INTERVAL,
 )
 from custom_components.flo_ev.diagnostics import async_get_config_entry_diagnostics
@@ -97,6 +98,10 @@ async def test_stale_device_removed(hass: HomeAssistant, mock_api, config_entry)
     old = registry.async_get_or_create(config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, "old-uid")})
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
+    # Missing from one reply only: kept until it's missing for several polls.
+    assert registry.async_get(old.id) is not None
+    for _ in range(MISSING_POLLS_BEFORE_REMOVAL - 1):
+        await _refresh(hass, config_entry)
     assert registry.async_get(old.id) is None
     assert find_device(hass, UID) is not None
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1
+Bug fixes from a full code review.
+- **Charging schedule:** changing the current limit and then the schedule switch (or the reverse) before FLO reports the first change no longer undoes it.
+- **Recorded charging hours are safe during a charge.** They were only written to disk after the charge ended, so a crash or a reload lost them. They are now written every 5 minutes during a charge, and when the integration unloads.
+- **Recorded charging hours are used for ordinary charges.** A charge that had already delivered some energy at the first poll fell back to the estimate.
+- **FLO login outages:** a timeout, a server error or a rate limit at FLO's login server is now a connection problem (the last values are kept for up to 5 minutes) instead of a request to enter your password again, or an unexpected error.
+- Simultaneous requests renew the FLO login once instead of each using the same one-time token.
+- **Several chargers:** a history import that fails for one charger no longer stops the others. A charger missing from a single FLO reply keeps its device (it is removed after 5 polls in a row without it), and a charger that comes back gets its entities back without a reload. A brief absence no longer clears its energy rate or skips the history import after a session.
+- Diagnostics no longer contain the charger's internal ID inside sessions.
+- The minimum Home Assistant version is now 2025.11, the oldest one with everything the integration uses. Earlier versions were listed as supported but couldn't import the history or didn't start.
+
 ## 0.6.0
 - **Set the energy rate from Home Assistant**, as in the FLO app's Energy cost screen:
   - **Cost calculation** (select): *Custom rate*, *Regional rate* or *Off*.

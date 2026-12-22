@@ -108,6 +108,14 @@ def schedule_with_limit(d: FloStationData, amps: int) -> dict[str, Any] | None:
     return sched if changed else None
 
 
+def schedule_with_enabled(d: FloStationData, enabled: bool) -> dict[str, Any] | None:
+    """Copy of the schedule turned on or off."""
+    sched = schedule(d)
+    if sched is not None:
+        sched["isEnabled"] = enabled
+    return sched
+
+
 # --------------------------------------------------------------- energy rate
 # activeTariffType values the FLO app knows (EnergyCostType in the app).
 TARIFF_CUSTOM = "CustomFlat"

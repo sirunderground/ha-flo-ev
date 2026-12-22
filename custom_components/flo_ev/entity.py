@@ -65,6 +65,22 @@ class FloEntity(CoordinatorEntity[FloCoordinator]):
             raise self._command_error(err) from err
         self.coordinator.async_refresh_soon()
 
+    async def _async_change_schedule(
+        self, build: Callable[[FloStationData], dict[str, Any] | None], error: str
+    ) -> None:
+        """Send the schedule returned by `build`, which gets the latest one known.
+
+        FLO only takes whole schedules, so a change built on an outdated one would
+        undo the change before it. `error` is raised when there is nothing to send.
+        """
+        coordinator = self.coordinator
+        async with coordinator.schedule_locks[self.uid]:
+            sched = build(coordinator.with_latest_schedule(self.uid, self.data))
+            if sched is None:
+                raise flo_error(error)
+            await self._async_command(coordinator.api.async_set_schedule(self.uid, sched))
+            coordinator.schedule_sent(self.uid, sched)
+
     def _command_error(self, err: FloError) -> HomeAssistantError:
         """Translated error for a failed command; a rejected login starts re-authentication."""
         if isinstance(err, FloAuthError) and self.coordinator.config_entry is not None:
@@ -146,6 +162,9 @@ def async_setup_station_entities(
 
     @callback
     def _add_new() -> None:
+        # The device of a charger that left the account was removed with its entities:
+        # add them again if it comes back.
+        known.difference_update([uid for uid in known if coordinator.station_is_gone(uid)])
         new = [uid for uid in coordinator.data.stations if uid not in known]
         if not new:
             return
